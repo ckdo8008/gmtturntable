@@ -22,8 +22,13 @@ final Guid kTelem  = Guid("c0de0005-1d7a-4b2a-9d2f-000000000001"); // notify Tel
 
 // ================== App constants ==================
 // 표시 RPM -> 실제 RPM = *10 -> rad/s
-const double kCmdRpmScale = 10.0;
+// const double kCmdRpmScale = 10.0;
+// const double kRpmToRad = 2.0 * math.pi / 60.0;
+const double kDefaultGearRatio = 10.0; // 출력축 1 : 모터축 10
 const double kRpmToRad = 2.0 * math.pi / 60.0;
+
+// ramp tick
+const Duration kRampTick = Duration(milliseconds: 50);
 
 // quick buttons (표시 RPM)
 const double kBtnRpm1 = 33.3333333;
@@ -98,14 +103,22 @@ class _PlotPoint {
 }
 
 class _TelemetryModel extends ChangeNotifier {
-  // Latest telemetry
-  double rpmDisp = 0.0; // already /10 adjusted in firmware
+  // // Latest telemetry
+  // double rpmDisp = 0.0; // already /10 adjusted in firmware
+  // Latest telemetry (motor-side raw)
+  double rpmMotor = 0.0;
+  double rpmDisp = 0.0; // output/table rpm after gear ratio conversion
   double errRad = 0.0;
   int loopUs = 0;
   DateTime? lastTelemTime;
 
+  // gear ratio: output 1 : motor gearRatio
+  double gearRatio = kDefaultGearRatio;
   // Target (display RPM)
   double targetDispRpm = 0.0;
+
+  // final requested display rpm
+  double requestedDispRpm = 0.0;
 
   // PID/PI
   double? velP, velI, velD;
@@ -134,13 +147,33 @@ class _TelemetryModel extends ChangeNotifier {
   // fs estimator
   DateTime? _lastSampleTime;
 
+  void setGearRatio(double v) {
+    gearRatio = v <= 0 ? 1.0 : v;
+    rpmDisp = rpmMotor / gearRatio;
+    _dirtyUi = true;
+  }
+
+  void setRequestedDispRpm(double v) {
+    requestedDispRpm = v;
+    _dirtyUi = true;
+  }
+
+  void setCommandDispRpm(double v) {
+    targetDispRpm = v;
+    _dirtyUi = true;
+  }
+
   void ingestTelemetry(Uint8List payload) {
     // payload: float rpm, float err, uint32 loop_us  (12 bytes)
     if (payload.length < 12) return;
 
     final now = DateTime.now();
 
-    rpmDisp = _readF32le(payload, 0);
+    // rpmDisp = _readF32le(payload, 0);
+    rpmMotor = _readF32le(payload, 0);
+    // rpmDisp = rpmMotor/ (10.0 / gearRatio);
+    rpmDisp = rpmMotor * (10.0 / gearRatio);
+    // rpmDisp = rpmMotor;
     errRad = _readF32le(payload, 4);
     loopUs = _readU32le(payload, 8);
     lastTelemTime = now;
@@ -476,6 +509,22 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
   StreamSubscription<BluetoothConnectionState>? _connSub;
   StreamSubscription<List<int>>? _notifySub;
 
+  final _gearRatioCtl = TextEditingController();
+  final _accelSecCtl = TextEditingController();
+  final _decelSecCtl = TextEditingController();
+
+  Timer? _cmdLoopTimer;
+  double _requestedTargetDispRpm = 0.0;
+  bool _cmdWriteBusy = false;
+
+  double _profileStartDispRpm = 0.0;
+  double _profileTargetDispRpm = 0.0;
+  double _profileDurationSec = 0.0;
+  DateTime? _profileStartTime;
+
+  Timer? _rampTimer;
+  double _currentCmdDispRpm = 0.0;
+
   Timer? _autoScanTimer;
   Timer? _uiTimer;
   Timer? _metricTimer;
@@ -506,12 +555,62 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
   // model
   final _TelemetryModel m = _TelemetryModel();
 
+  double get _gearRatio {
+    final v = double.tryParse(_gearRatioCtl.text.trim());
+    if (v == null || v <= 0) return kDefaultGearRatio;
+    return v;
+  }
+
+  double get _accelSec {
+    final v = double.tryParse(_accelSecCtl.text.trim());
+    if (v == null || v < 0) return 0.0;
+    return v;
+  }
+
+  double get _decelSec {
+    final v = double.tryParse(_decelSecCtl.text.trim());
+    if (v == null || v < 0) return 0.0;
+    return v;
+  }
+
+  double _displayRpmToMotorRad(double displayRpm) {
+    final motorRpm = displayRpm * m.gearRatio;
+    return motorRpm * kRpmToRad;
+  }
+
+  Future<void> _applyDriveSettings() async {
+    final gear = double.tryParse(_gearRatioCtl.text.trim());
+    final acc = double.tryParse(_accelSecCtl.text.trim());
+    final dec = double.tryParse(_decelSecCtl.text.trim());
+
+    if (gear == null || gear <= 0) return;
+    if (acc == null || acc < 0) return;
+    if (dec == null || dec < 0) return;
+
+    await _prefs?.setString('gearRatio', _gearRatioCtl.text.trim());
+    await _prefs?.setString('accelSec', _accelSecCtl.text.trim());
+    await _prefs?.setString('decelSec', _decelSecCtl.text.trim());
+
+    m.setGearRatio(gear);
+
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('구동 설정 저장 완료')),
+      );
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _p1 = TextEditingController(text: kBtnRpm1.toStringAsFixed(7));
     _p2 = TextEditingController(text: kBtnRpm2.toStringAsFixed(1));
+
+    _gearRatioCtl.text = kDefaultGearRatio.toStringAsFixed(3);
+    _accelSecCtl.text = '0.5';
+    _decelSecCtl.text = '0.5';
+
     _init();
   }
 
@@ -521,6 +620,12 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
     _p1.text = _prefs?.getString('preset1') ?? _p1.text;
     _p2.text = _prefs?.getString('preset2') ?? _p2.text;
 
+    _gearRatioCtl.text = _prefs?.getString('gearRatio') ?? _gearRatioCtl.text;
+    _accelSecCtl.text = _prefs?.getString('accelSec') ?? _accelSecCtl.text;
+    _decelSecCtl.text = _prefs?.getString('decelSec') ?? _decelSecCtl.text;
+
+    final gr = double.tryParse(_gearRatioCtl.text.trim()) ?? kDefaultGearRatio;
+    m.setGearRatio(gr);
     _velP.text = _prefs?.getString('velP') ?? '';
     _velI.text = _prefs?.getString('velI') ?? '';
     _velD.text = _prefs?.getString('velD') ?? '';
@@ -558,6 +663,11 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
       if (_found) return;
       if (_scanning) return;
       await _startScan(resetFound: false, timeoutSec: 4);
+    });
+
+    _cmdLoopTimer?.cancel();
+    _cmdLoopTimer = Timer.periodic(kRampTick, (_) async {
+      await _commandLoopTick();
     });
   }
 
@@ -724,24 +834,184 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
   }
 
   // ---------- UI actions ----------
-  Future<void> _sendDisplayRpm(String dispText) async {
-    final disp = double.tryParse(dispText.trim());
-    if (disp == null) return;
+  // Future<void> _sendDisplayRpm(String dispText) async {
+  //   final disp = double.tryParse(dispText.trim());
+  //   if (disp == null) return;
+  //
+  //   m.targetDispRpm = disp;
+  //
+  //   final actualRpm = disp * kCmdRpmScale;
+  //   final rad = actualRpm * kRpmToRad;
+  //   await _writeTargetRad(rad);
+  //
+  //   // stop이면 meter reset
+  //   if (disp.abs() <= kStopEpsRpm) {
+  //     m.wf.reset();
+  //     m.wrmsPct = null;
+  //     m.wow2sigmaPct = null;
+  //     m.metricNote = '';
+  //   }
+  // }
 
-    m.targetDispRpm = disp;
+  Future<void> _writeCommandDisplayRpm(double dispRpm) async {
+    m.setCommandDispRpm(dispRpm);
+    _currentCmdDispRpm = dispRpm;
 
-    final actualRpm = disp * kCmdRpmScale;
-    final rad = actualRpm * kRpmToRad;
+    final rad = _displayRpmToMotorRad(dispRpm);
     await _writeTargetRad(rad);
 
-    // stop이면 meter reset
-    if (disp.abs() <= kStopEpsRpm) {
+    if (dispRpm.abs() <= kStopEpsRpm) {
       m.wf.reset();
       m.wrmsPct = null;
       m.wow2sigmaPct = null;
       m.metricNote = '';
     }
   }
+
+  // Future<void> _sendDisplayRpm(String dispText) async {
+  //   final target = double.tryParse(dispText.trim());
+  //   if (target == null) return;
+  //
+  //   m.setRequestedDispRpm(target);
+  //
+  //   final start = _currentCmdDispRpm;
+  //   final delta = target - start;
+  //
+  //   if (delta.abs() <= 1e-9) {
+  //     await _writeCommandDisplayRpm(target);
+  //     return;
+  //   }
+  //
+  //   final bool isAccel = target.abs() > start.abs();
+  //   final double sec = isAccel ? _accelSec : _decelSec;
+  //
+  //   _rampTimer?.cancel();
+  //
+  //   if (sec <= 0) {
+  //     await _writeCommandDisplayRpm(target);
+  //     return;
+  //   }
+  //
+  //   final totalMs = (sec * 1000.0).round();
+  //   final stepMs = kRampTick.inMilliseconds;
+  //   final steps = math.max(1, (totalMs / stepMs).ceil());
+  //
+  //   int i = 0;
+  //   _rampTimer = Timer.periodic(kRampTick, (timer) async {
+  //     i++;
+  //     final a = (i / steps).clamp(0.0, 1.0);
+  //     final cmd = start + (target - start) * a;
+  //     await _writeCommandDisplayRpm(cmd);
+  //
+  //     if (i >= steps) {
+  //       timer.cancel();
+  //       await _writeCommandDisplayRpm(target);
+  //     }
+  //   });
+  // }
+  // Future<void> _sendDisplayRpm(String dispText) async {
+  //   final target = double.tryParse(dispText.trim());
+  //   if (target == null) return;
+  //
+  //   _requestedTargetDispRpm = target;
+  //   m.setRequestedDispRpm(target);
+  // }
+
+  Future<void> _sendDisplayRpm(String dispText) async {
+    final target = double.tryParse(dispText.trim());
+    if (target == null) return;
+
+    final start = _currentCmdDispRpm;
+    final isAccel = target.abs() > start.abs();
+    final sec = isAccel ? _accelSec : _decelSec;
+
+    _requestedTargetDispRpm = target;
+    m.setRequestedDispRpm(target);
+
+    _profileStartDispRpm = start;
+    _profileTargetDispRpm = target;
+    _profileDurationSec = sec;
+    _profileStartTime = DateTime.now();
+  }
+
+  // Future<void> _commandLoopTick() async {
+  //   if (!_connected) return;
+  //   if (_cmdWriteBusy) return;
+  //
+  //   final target = _requestedTargetDispRpm;
+  //   final current = _currentCmdDispRpm;
+  //   final dt = kRampTick.inMilliseconds / 1000.0;
+  //
+  //   final bool isAccel = target.abs() > current.abs();
+  //   final sec = isAccel ? _accelSec : _decelSec;
+  //
+  //   double next;
+  //   if (sec <= 0) {
+  //     next = target;
+  //   } else {
+  //     final maxDelta = (target - current).sign *
+  //         ((target - current).abs() / sec * dt);
+  //
+  //     final remaining = target - current;
+  //     if (remaining.abs() <= maxDelta.abs()) {
+  //       next = target;
+  //     } else {
+  //       next = current + maxDelta;
+  //     }
+  //   }
+  //
+  //   if ((next - current).abs() <= 1e-9) return;
+  //
+  //   _cmdWriteBusy = true;
+  //   try {
+  //     _currentCmdDispRpm = next;
+  //     m.setCommandDispRpm(next);
+  //
+  //     final rad = _displayRpmToMotorRad(next);
+  //     await _writeTargetRad(rad);
+  //
+  //     if (next.abs() <= kStopEpsRpm) {
+  //       m.wf.reset();
+  //       m.wrmsPct = null;
+  //       m.wow2sigmaPct = null;
+  //       m.metricNote = '';
+  //     }
+  //   } finally {
+  //     _cmdWriteBusy = false;
+  //   }
+  // }
+  Future<void> _commandLoopTick() async {
+    if (!_connected) return;
+    if (_cmdWriteBusy) return;
+
+    final target = _profileTargetDispRpm;
+    final start = _profileStartDispRpm;
+    final sec = _profileDurationSec;
+    final startTime = _profileStartTime;
+
+    if (startTime == null) return;
+
+    double next;
+    if (sec <= 0) {
+      next = target;
+    } else {
+      final elapsed = DateTime.now().difference(startTime).inMicroseconds / 1e6;
+      final a = (elapsed / sec).clamp(0.0, 1.0);
+      next = start + (target - start) * a;
+    }
+
+    if ((next - _currentCmdDispRpm).abs() <= 1e-9) return;
+
+    _cmdWriteBusy = true;
+    try {
+      _currentCmdDispRpm = next;
+      m.setCommandDispRpm(next);
+      await _writeTargetRad(_displayRpmToMotorRad(next));
+    } finally {
+      _cmdWriteBusy = false;
+    }
+  }
+
 
   Future<void> _autoReadPid() async {
     if (!_connected || _pidBusy) return;
@@ -818,6 +1088,12 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
     _scanSub?.cancel();
     _connSub?.cancel();
     _notifySub?.cancel();
+
+    _rampTimer?.cancel();
+
+    _gearRatioCtl.dispose();
+    _accelSecCtl.dispose();
+    _decelSecCtl.dispose();
 
     _p1.dispose();
     _p2.dispose();
@@ -972,7 +1248,7 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
           children: [
             Text("RPM: ${m.rpmDisp.toStringAsFixed(4)}",
                 style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
-            Text("Target RPM: ${m.targetDispRpm.toStringAsFixed(4)}"),
+            // Text("Target RPM: ${m.targetDispRpm.toStringAsFixed(4)}"),
             Text("ERR(rad/s): ${m.errRad.toStringAsFixed(4)}   loop(us): ${m.loopUs}"),
             Text("fs(est): ${m.fsHz == null ? "-" : m.fsHz!.toStringAsFixed(1)} Hz   ${m.metricNote}"),
 
@@ -1085,6 +1361,55 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            const Text("구동 설정"),
+            const SizedBox(height: 10),
+
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _gearRatioCtl,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: "기어비(기본: 10)",
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _accelSecCtl,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: "가속 시간 (s)",
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _decelSecCtl,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: "감속 시간 (s)",
+                    ),
+                  ),
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 10),
+
+            Align(
+              alignment: Alignment.centerRight,
+              child: OutlinedButton(
+                onPressed: _applyDriveSettings,
+                child: const Text("구동 설정 적용"),
+              ),
+            ),
+
+            const Divider(height: 24),
+
             const Text("속도 지령 2개 (표시 RPM)"),
             const SizedBox(height: 10),
 
