@@ -804,8 +804,13 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
   // ---------- GATT R/W ----------
   Future<void> _writeTargetRad(double radPerSec) async {
     if (_chTarget == null) return;
-    await _chTarget!.write(_f32le(radPerSec), withoutResponse: false);
+    for (int i = 0; i < 3; i++) {
+      await _chTarget!.write(_f32le(radPerSec), withoutResponse: false);
+      final v = _chTarget!.read();
+      if (radPerSec == v) break;
+    }
   }
+
 
   Future<void> _writeVelPid(double p, double i, double d) async {
     if (_chVelPid == null) return;
@@ -1000,12 +1005,13 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
       next = start + (target - start) * a;
     }
 
-    if ((next - _currentCmdDispRpm).abs() <= 1e-9) return;
+    // if ((next - _currentCmdDispRpm).abs() <= 1e-9) return;
 
     _cmdWriteBusy = true;
     try {
       _currentCmdDispRpm = next;
       m.setCommandDispRpm(next);
+      debugPrint("next: $next");
       await _writeTargetRad(_displayRpmToMotorRad(next));
     } finally {
       _cmdWriteBusy = false;
@@ -1080,7 +1086,7 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-
+    unawaited(_disconnect());
     _autoScanTimer?.cancel();
     _uiTimer?.cancel();
     _metricTimer?.cancel();
@@ -1117,7 +1123,7 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
         state == AppLifecycleState.detached ||
         state == AppLifecycleState.hidden) {
       unawaited(_stopScan());
-      unawaited(_disconnect());
+      // unawaited(_disconnect());
     }
   }
 
