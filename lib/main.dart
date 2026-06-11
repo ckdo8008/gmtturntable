@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:typed_data';
+// import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -14,11 +14,19 @@ import 'package:shared_preferences/shared_preferences.dart';
 // ================== Device / BLE ==================
 const String kDeviceName = 'FOC_TURNTABLE';
 
-final Guid kSvc    = Guid("c0de0001-1d7a-4b2a-9d2f-000000000001");
-final Guid kTarget = Guid("c0de0002-1d7a-4b2a-9d2f-000000000001"); // float rad/s (RW)
-final Guid kVelPid = Guid("c0de0003-1d7a-4b2a-9d2f-000000000001"); // float[3] (RW)
-final Guid kCurPi  = Guid("c0de0004-1d7a-4b2a-9d2f-000000000001"); // float[2] (RW)
-final Guid kTelem  = Guid("c0de0005-1d7a-4b2a-9d2f-000000000001"); // notify Telemetry
+final Guid kSvc = Guid("c0de0001-1d7a-4b2a-9d2f-000000000001");
+final Guid kTarget = Guid(
+  "c0de0002-1d7a-4b2a-9d2f-000000000001",
+); // float rad/s (RW)
+final Guid kVelPid = Guid(
+  "c0de0003-1d7a-4b2a-9d2f-000000000001",
+); // float[3] (RW)
+final Guid kCurPi = Guid(
+  "c0de0004-1d7a-4b2a-9d2f-000000000001",
+); // float[2] (RW)
+final Guid kTelem = Guid(
+  "c0de0005-1d7a-4b2a-9d2f-000000000001",
+); // notify Telemetry
 
 // ================== App constants ==================
 // 표시 RPM -> 실제 RPM = *10 -> rad/s
@@ -35,7 +43,7 @@ const double kBtnRpm1 = 33.3333333;
 const double kBtnRpm2 = 45.0;
 
 // UI/metrics update throttles (반응성 핵심)
-const Duration kUiTick = Duration(milliseconds: 50);      // 20 FPS
+const Duration kUiTick = Duration(milliseconds: 50); // 20 FPS
 const Duration kMetricTick = Duration(milliseconds: 250); // 4 Hz
 
 // Plot window
@@ -51,8 +59,12 @@ const double kStopEpsRpm = 1e-6;
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   LicenseRegistry.addLicense(() async* {
-    final license1 = await rootBundle.loadString('google_fonts/Nanum_Gothic/OFL.txt');
-    final license2 = await rootBundle.loadString('google_fonts/Nanum_Gothic_Coding/OFL.txt');
+    final license1 = await rootBundle.loadString(
+      'google_fonts/Nanum_Gothic/OFL.txt',
+    );
+    final license2 = await rootBundle.loadString(
+      'google_fonts/Nanum_Gothic_Coding/OFL.txt',
+    );
     yield LicenseEntryWithLineBreaks(['google_fonts'], license1);
     yield LicenseEntryWithLineBreaks(['google_fonts'], license2);
   });
@@ -60,15 +72,17 @@ void main() {
 
   FlutterBluePlus.setLogLevel(LogLevel.info, color: false);
 
-  runApp(MaterialApp(
-    theme: ThemeData(
-      useMaterial3: true,
-      colorSchemeSeed: Colors.blue,
-      textTheme: GoogleFonts.nanumGothicTextTheme(),
+  runApp(
+    MaterialApp(
+      theme: ThemeData(
+        useMaterial3: true,
+        colorSchemeSeed: Colors.blue,
+        textTheme: GoogleFonts.nanumGothicTextTheme(),
+      ),
+      home: const FocBlePage(),
+      debugShowCheckedModeBanner: false,
     ),
-    home: const FocBlePage(),
-    debugShowCheckedModeBanner: false,
-  ));
+  );
 }
 
 // ===============================
@@ -200,12 +214,15 @@ class _TelemetryModel extends ChangeNotifier {
   }
 
   void setVelPid(double p, double i, double d) {
-    velP = p; velI = i; velD = d;
+    velP = p;
+    velI = i;
+    velD = d;
     _dirtyUi = true;
   }
 
   void setCurPi(double p, double i) {
-    curP = p; curI = i;
+    curP = p;
+    curI = i;
     _dirtyUi = true;
   }
 
@@ -238,7 +255,8 @@ class _TelemetryModel extends ChangeNotifier {
 
     final cutoff = t - kPlotSeconds;
     while (plotRpm.isNotEmpty && plotRpm.first.t < cutoff) plotRpm.removeAt(0);
-    while (plotDevW.isNotEmpty && plotDevW.first.t < cutoff) plotDevW.removeAt(0);
+    while (plotDevW.isNotEmpty && plotDevW.first.t < cutoff)
+      plotDevW.removeAt(0);
 
     plotRepaint.value++;
   }
@@ -359,7 +377,7 @@ class WowFlutterMeter {
     double sum2 = 0.0;
 
     for (final p in _buf) {
-      final x = p.y - mean;      // dev% mean 제거
+      final x = p.y - mean; // dev% mean 제거
       sumSq += x * x;
       sum += x;
       sum2 += x * x;
@@ -408,7 +426,6 @@ class WowFlutterMeter {
     );
   }
 
-
   double _mean() {
     double s = 0.0;
     for (final p in _buf) s += p.y;
@@ -423,9 +440,9 @@ class _WfPoint {
 }
 
 class _WfResult {
-  final double wrmsPct;      // (표시용: UNWEIGHTED)
-  final double twoSigmaPct;  // (표시용: UNWEIGHTED)
-  final double wWrmsPct;     // (참고용: WEIGHTED)
+  final double wrmsPct; // (표시용: UNWEIGHTED)
+  final double twoSigmaPct; // (표시용: UNWEIGHTED)
+  final double wWrmsPct; // (참고용: WEIGHTED)
   final double wTwoSigmaPct; // (참고용: WEIGHTED)
   _WfResult({
     required this.wrmsPct,
@@ -443,12 +460,20 @@ class _Biquad {
   _Biquad();
 
   _Biquad.cloneOf(_Biquad other) {
-    b0 = other.b0; b1 = other.b1; b2 = other.b2;
-    a0 = other.a0; a1 = other.a1; a2 = other.a2;
-    z1 = 0; z2 = 0;
+    b0 = other.b0;
+    b1 = other.b1;
+    b2 = other.b2;
+    a0 = other.a0;
+    a1 = other.a1;
+    a2 = other.a2;
+    z1 = 0;
+    z2 = 0;
   }
 
-  void reset() { z1 = 0; z2 = 0; }
+  void reset() {
+    z1 = 0;
+    z2 = 0;
+  }
 
   double process(double x) {
     final y = (b0 / a0) * x + z1;
@@ -472,7 +497,11 @@ class _Biquad {
     reset();
   }
 
-  void setBandpass({required double fs, required double f0, required double q}) {
+  void setBandpass({
+    required double fs,
+    required double f0,
+    required double q,
+  }) {
     final w0 = 2.0 * math.pi * f0 / fs;
     final cosw0 = math.cos(w0);
     final sinw0 = math.sin(w0);
@@ -498,6 +527,8 @@ class FocBlePage extends StatefulWidget {
 }
 
 class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
+  int _currentPageIndex = 0;
+
   // BLE
   BluetoothDevice? _device;
   BluetoothCharacteristic? _chTarget;
@@ -535,7 +566,10 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
   DateTime? _lastSeen;
 
   bool get _connected => _device != null && _device!.isConnected;
-  bool get _reachableNow => _found && _lastSeen != null && DateTime.now().difference(_lastSeen!).inSeconds <= 10;
+  bool get _reachableNow =>
+      _found &&
+      _lastSeen != null &&
+      DateTime.now().difference(_lastSeen!).inSeconds <= 10;
 
   // prefs
   SharedPreferences? _prefs;
@@ -594,9 +628,9 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
     m.setGearRatio(gear);
 
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('구동 설정 저장 완료')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('구동 설정 저장 완료')));
     }
   }
 
@@ -706,7 +740,9 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
           _device = r.device;
 
           if (mounted) setState(() {});
-          try { await FlutterBluePlus.stopScan(); } catch (_) {}
+          try {
+            await FlutterBluePlus.stopScan();
+          } catch (_) {}
           break;
         }
       }
@@ -725,7 +761,9 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
   }
 
   Future<void> _stopScan() async {
-    try { await FlutterBluePlus.stopScan(); } catch (_) {}
+    try {
+      await FlutterBluePlus.stopScan();
+    } catch (_) {}
     _scanning = false;
     if (mounted) setState(() {});
   }
@@ -767,7 +805,9 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
 
   Future<void> _disconnect() async {
     if (_device == null) return;
-    try { await _device!.disconnect(); } catch (_) {}
+    try {
+      await _device!.disconnect();
+    } catch (_) {}
     await _cleanupGatt();
     if (mounted) setState(() {});
   }
@@ -786,7 +826,10 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
     final services = await _device!.discoverServices();
     BluetoothService? svc;
     for (final s in services) {
-      if (s.uuid == kSvc) { svc = s; break; }
+      if (s.uuid == kSvc) {
+        svc = s;
+        break;
+      }
     }
     if (svc == null) throw Exception("Service not found: $kSvc");
 
@@ -796,7 +839,10 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
       if (c.uuid == kCurPi) _chCurPi = c;
       if (c.uuid == kTelem) _chTelem = c;
     }
-    if (_chTarget == null || _chVelPid == null || _chCurPi == null || _chTelem == null) {
+    if (_chTarget == null ||
+        _chVelPid == null ||
+        _chCurPi == null ||
+        _chTelem == null) {
       throw Exception("Characteristics missing");
     }
   }
@@ -811,7 +857,6 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
     }
   }
 
-
   Future<void> _writeVelPid(double p, double i, double d) async {
     if (_chVelPid == null) return;
     await _chVelPid!.write(_packF32List([p, i, d]), withoutResponse: false);
@@ -822,20 +867,20 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
     await _chCurPi!.write(_packF32List([p, i]), withoutResponse: false);
   }
 
-  Future<(double,double,double)?> _readVelPid() async {
+  Future<(double, double, double)?> _readVelPid() async {
     if (_chVelPid == null) return null;
     final v = await _chVelPid!.read();
     final b = Uint8List.fromList(v);
     if (b.length < 12) return null;
-    return (_readF32le(b,0), _readF32le(b,4), _readF32le(b,8));
+    return (_readF32le(b, 0), _readF32le(b, 4), _readF32le(b, 8));
   }
 
-  Future<(double,double)?> _readCurPi() async {
+  Future<(double, double)?> _readCurPi() async {
     if (_chCurPi == null) return null;
     final v = await _chCurPi!.read();
     final b = Uint8List.fromList(v);
     if (b.length < 8) return null;
-    return (_readF32le(b,0), _readF32le(b,4));
+    return (_readF32le(b, 0), _readF32le(b, 4));
   }
 
   // ---------- UI actions ----------
@@ -1018,7 +1063,6 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
     }
   }
 
-
   Future<void> _autoReadPid() async {
     if (!_connected || _pidBusy) return;
     _pidBusy = true;
@@ -1130,12 +1174,33 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
   // ================= UI =================
   @override
   Widget build(BuildContext context) {
+    final pageTitle = _currentPageIndex == 0 ? "기본화면" : "설정화면";
     return Scaffold(
       appBar: AppBar(
-        title: const Text("FOC Turntable BLE"),
+        title: Text("FOC Turntable BLE - $pageTitle"),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(56),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+            child: SegmentedButton<int>(
+              segments: const [
+                ButtonSegment<int>(value: 0, label: Text("기본화면")),
+                ButtonSegment<int>(value: 1, label: Text("설정화면")),
+              ],
+              selected: {_currentPageIndex},
+              onSelectionChanged: (selection) {
+                setState(() {
+                  _currentPageIndex = selection.first;
+                });
+              },
+            ),
+          ),
+        ),
         actions: [
           IconButton(
-            onPressed: _scanning ? _stopScan : () => _startScan(resetFound: true, timeoutSec: 6),
+            onPressed: _scanning
+                ? _stopScan
+                : () => _startScan(resetFound: true, timeoutSec: 6),
             icon: Icon(_scanning ? Icons.stop : Icons.search),
             tooltip: _scanning ? "스캔 중지" : "스캔",
           ),
@@ -1152,8 +1217,10 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
                 child: SizedBox(
                   height: 48,
                   child: ElevatedButton(
-                    onPressed: _connected ? () => _sendDisplayRpm(kBtnRpm1.toString()) : null,
-                    child: Text("${kBtnRpm1.toStringAsFixed(7)} RPM"),
+                    onPressed: _connected
+                        ? () => _sendDisplayRpm(_p1.text)
+                        : null,
+                    child: const Text("33.3 RPM"),
                   ),
                 ),
               ),
@@ -1162,8 +1229,10 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
                 child: SizedBox(
                   height: 48,
                   child: ElevatedButton(
-                    onPressed: _connected ? () => _sendDisplayRpm(kBtnRpm2.toString()) : null,
-                    child: Text("${kBtnRpm2.toStringAsFixed(0)} RPM"),
+                    onPressed: _connected
+                        ? () => _sendDisplayRpm(_p2.text)
+                        : null,
+                    child: const Text("45 RPM"),
                   ),
                 ),
               ),
@@ -1172,7 +1241,9 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
                 child: SizedBox(
                   height: 48,
                   child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.red,
+                    ),
                     onPressed: _connected ? () => _sendDisplayRpm("0") : null,
                     child: const Text("정지"),
                   ),
@@ -1185,20 +1256,33 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
 
       body: Padding(
         padding: const EdgeInsets.all(14),
-        child: ListView(
-          children: [
-            _statusCard(),
-            const SizedBox(height: 12),
-            _telemetryCard(),
-            const SizedBox(height: 12),
-            _plotCard(),
-            const SizedBox(height: 12),
-            _pidCard(),
-            const SizedBox(height: 12),
-            _controlCard(),
-          ],
+        child: IndexedStack(
+          index: _currentPageIndex,
+          children: [_buildHomePage(), _buildSettingsPage()],
         ),
       ),
+    );
+  }
+
+  Widget _buildHomePage() {
+    return ListView(
+      children: [
+        _statusCard(),
+        const SizedBox(height: 12),
+        _telemetryCard(),
+        const SizedBox(height: 12),
+        _plotCard(),
+      ],
+    );
+  }
+
+  Widget _buildSettingsPage() {
+    return ListView(
+      children: [
+        _pidCard(),
+        const SizedBox(height: 12),
+        _controlCard(),
+      ],
     );
   }
 
@@ -1209,17 +1293,27 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text("장비 발견: ${_found ? "YES" : "NO"}"
-                "${_lastRssi != null ? "  (RSSI $_lastRssi dBm)" : ""}"),
+            Text(
+              "장비 발견: ${_found ? "YES" : "NO"}"
+              "${_lastRssi != null ? "  (RSSI $_lastRssi dBm)" : ""}",
+            ),
             Text("연결 가능(최근 10초): ${_reachableNow ? "YES" : "NO"}"),
             if (_lastSeen != null) Text("마지막 발견: ${_lastSeen!.toLocal()}"),
             const SizedBox(height: 8),
             Row(
               children: [
-                Expanded(child: Text("연결 상태: ${_connected ? "CONNECTED" : "DISCONNECTED"}")),
+                Expanded(
+                  child: Text(
+                    "연결 상태: ${_connected ? "CONNECTED" : "DISCONNECTED"}",
+                  ),
+                ),
                 ElevatedButton(
                   onPressed: (_device != null && !_connected)
-                      ? () async { try { await _connect(); } catch (_) {} }
+                      ? () async {
+                          try {
+                            await _connect();
+                          } catch (_) {}
+                        }
                       : null,
                   child: const Text("연결"),
                 ),
@@ -1233,7 +1327,7 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
             const SizedBox(height: 6),
             Text(
               "대상 디바이스: ${_device == null ? "(미지정)" : _device!.platformName}  "
-                  "${_device == null ? "" : _device!.remoteId.str}",
+              "${_device == null ? "" : _device!.remoteId.str}",
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
@@ -1244,7 +1338,10 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
   }
 
   Widget _telemetryCard() {
-    final hasWf = (m.targetDispRpm.abs() > kStopEpsRpm) && (m.wrmsPct != null) && (m.wow2sigmaPct != null);
+    final hasWf =
+        (m.targetDispRpm.abs() > kStopEpsRpm) &&
+        (m.wrmsPct != null) &&
+        (m.wow2sigmaPct != null);
 
     return Card(
       child: Padding(
@@ -1252,11 +1349,17 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text("RPM: ${m.rpmDisp.toStringAsFixed(4)}",
-                style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+            Text(
+              "RPM: ${m.rpmDisp.toStringAsFixed(4)}",
+              style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+            ),
             // Text("Target RPM: ${m.targetDispRpm.toStringAsFixed(4)}"),
-            Text("ERR(rad/s): ${m.errRad.toStringAsFixed(4)}   loop(us): ${m.loopUs}"),
-            Text("fs(est): ${m.fsHz == null ? "-" : m.fsHz!.toStringAsFixed(1)} Hz   ${m.metricNote}"),
+            Text(
+              "ERR(rad/s): ${m.errRad.toStringAsFixed(4)}   loop(us): ${m.loopUs}",
+            ),
+            Text(
+              "fs(est): ${m.fsHz == null ? "-" : m.fsHz!.toStringAsFixed(1)} Hz   ${m.metricNote}",
+            ),
 
             // const SizedBox(height: 10),
             // Text("WRMS: ${hasWf ? "${m.wrmsPct!.toStringAsFixed(4)} %" : "--"}",
@@ -1351,7 +1454,7 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
             const SizedBox(height: 10),
             Text(
               "VelPID (read): ${m.velP == null ? "-" : "${m.velP!.toStringAsFixed(4)}, ${m.velI!.toStringAsFixed(4)}, ${m.velD!.toStringAsFixed(4)}"}\n"
-                  "CurPI  (read): ${m.curP == null ? "-" : "${m.curP!.toStringAsFixed(4)}, ${m.curI!.toStringAsFixed(4)}"}",
+              "CurPI  (read): ${m.curP == null ? "-" : "${m.curP!.toStringAsFixed(4)}, ${m.curI!.toStringAsFixed(4)}"}",
               style: const TextStyle(color: Colors.black54),
             ),
           ],
@@ -1375,30 +1478,30 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
                 Expanded(
                   child: TextField(
                     controller: _gearRatioCtl,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(
-                      labelText: "기어비(기본: 10)",
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
                     ),
+                    decoration: const InputDecoration(labelText: "기어비(기본: 10)"),
                   ),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: TextField(
                     controller: _accelSecCtl,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(
-                      labelText: "가속 시간 (s)",
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
                     ),
+                    decoration: const InputDecoration(labelText: "가속 시간 (s)"),
                   ),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: TextField(
                     controller: _decelSecCtl,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(
-                      labelText: "감속 시간 (s)",
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
                     ),
+                    decoration: const InputDecoration(labelText: "감속 시간 (s)"),
                   ),
                 ),
               ],
@@ -1424,13 +1527,23 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
                 Expanded(
                   child: TextField(
                     controller: _p1,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
-                    decoration: const InputDecoration(labelText: "Preset #1 (표시 RPM)"),
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                      signed: true,
+                    ),
+                    decoration: const InputDecoration(
+                      labelText: "Preset #1 (표시 RPM)",
+                    ),
                   ),
                 ),
                 const SizedBox(width: 8),
                 ElevatedButton(
-                  onPressed: _connected ? () async { await _savePresets(); await _sendDisplayRpm(_p1.text); } : null,
+                  onPressed: _connected
+                      ? () async {
+                          await _savePresets();
+                          await _sendDisplayRpm(_p1.text);
+                        }
+                      : null,
                   child: const Text("전송1"),
                 ),
               ],
@@ -1443,13 +1556,23 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
                 Expanded(
                   child: TextField(
                     controller: _p2,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
-                    decoration: const InputDecoration(labelText: "Preset #2 (표시 RPM)"),
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                      signed: true,
+                    ),
+                    decoration: const InputDecoration(
+                      labelText: "Preset #2 (표시 RPM)",
+                    ),
                   ),
                 ),
                 const SizedBox(width: 8),
                 ElevatedButton(
-                  onPressed: _connected ? () async { await _savePresets(); await _sendDisplayRpm(_p2.text); } : null,
+                  onPressed: _connected
+                      ? () async {
+                          await _savePresets();
+                          await _sendDisplayRpm(_p2.text);
+                        }
+                      : null,
                   child: const Text("전송2"),
                 ),
               ],
@@ -1483,7 +1606,10 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
   Widget _numField(TextEditingController c, String label) {
     return TextField(
       controller: c,
-      keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+      keyboardType: const TextInputType.numberWithOptions(
+        decimal: true,
+        signed: true,
+      ),
       decoration: InputDecoration(
         labelText: label,
         isDense: true,
@@ -1535,13 +1661,17 @@ class _PlotPainter extends CustomPainter {
 
     double dMin = -0.1, dMax = 0.1;
     if (dev.length >= 2) {
-      dMin = dev.first.v; dMax = dev.first.v;
+      dMin = dev.first.v;
+      dMax = dev.first.v;
       for (final p in dev) {
         if (p.v < dMin) dMin = p.v;
         if (p.v > dMax) dMax = p.v;
       }
       final s = (dMax - dMin).abs();
-      if (s < 1e-6) { dMin -= 0.1; dMax += 0.1; }
+      if (s < 1e-6) {
+        dMin -= 0.1;
+        dMax += 0.1;
+      }
     }
     final dSpan = (dMax - dMin).abs() < 1e-9 ? 1.0 : (dMax - dMin);
 
@@ -1564,7 +1694,10 @@ class _PlotPainter extends CustomPainter {
     for (int i = 0; i < rpm.length; i++) {
       final x = (rpm[i].t - t0) / dt * size.width;
       final y = size.height - ((rpm[i].v - rMin) / rSpan * size.height);
-      if (i == 0) pathR.moveTo(x, y); else pathR.lineTo(x, y);
+      if (i == 0)
+        pathR.moveTo(x, y);
+      else
+        pathR.lineTo(x, y);
     }
     canvas.drawPath(pathR, pR);
 
@@ -1579,7 +1712,10 @@ class _PlotPainter extends CustomPainter {
       for (int i = 0; i < dev.length; i++) {
         final x = (dev[i].t - t0) / dt * size.width;
         final y = size.height - ((dev[i].v - dMin) / dSpan * size.height);
-        if (i == 0) pathD.moveTo(x, y); else pathD.lineTo(x, y);
+        if (i == 0)
+          pathD.moveTo(x, y);
+        else
+          pathD.lineTo(x, y);
       }
       canvas.drawPath(pathD, pD);
     }
@@ -1588,8 +1724,8 @@ class _PlotPainter extends CustomPainter {
       canvas,
       const Offset(8, 8),
       "RPM(blue)  Dev%(w)(orange)\n"
-          "rpm:[${rMin.toStringAsFixed(3)}..${rMax.toStringAsFixed(3)}]  "
-          "dev:[${dMin.toStringAsFixed(3)}..${dMax.toStringAsFixed(3)}]",
+      "rpm:[${rMin.toStringAsFixed(3)}..${rMax.toStringAsFixed(3)}]  "
+      "dev:[${dMin.toStringAsFixed(3)}..${dMax.toStringAsFixed(3)}]",
     );
   }
 
