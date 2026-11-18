@@ -1,0 +1,3 @@
+  Display Brightness=0.859698
+  mLastUserSetScreenBrightness=0.859698
+  mBrightnessReason=manual
