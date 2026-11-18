@@ -11,6 +11,9 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'rpm_sequence.dart';
+import 'rpm_settings.dart';
+
 // ================== Device / BLE ==================
 const String kDeviceName = 'FOC_TURNTABLE';
 
@@ -545,7 +548,6 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
   final _decelSecCtl = TextEditingController();
 
   Timer? _cmdLoopTimer;
-  double _requestedTargetDispRpm = 0.0;
   bool _cmdWriteBusy = false;
 
   double _profileStartDispRpm = 0.0;
@@ -553,7 +555,6 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
   double _profileDurationSec = 0.0;
   DateTime? _profileStartTime;
 
-  Timer? _rampTimer;
   double _currentCmdDispRpm = 0.0;
 
   Timer? _autoScanTimer;
@@ -585,6 +586,81 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
   final _curI = TextEditingController();
 
   bool _pidBusy = false;
+  PidProfiles? _profiles;
+  RpmPreset _editingPreset = RpmPreset.rpm33;
+  late final RpmSequence _rpmSequence;
+  DateTime? _zeroCommandTime;
+
+  Map<String, TextEditingController> get _gainControllers => {
+    'velP': _velP,
+    'velI': _velI,
+    'velD': _velD,
+    'curP': _curP,
+    'curI': _curI,
+  };
+
+  void _captureGainDraft() {
+    final profiles = _profiles;
+    if (profiles == null) return;
+    for (final entry in _gainControllers.entries) {
+      profiles.drafts[_editingPreset]![entry.key] = entry.value.text.trim();
+    }
+  }
+
+  void _showGainDraft() {
+    for (final entry in _gainControllers.entries) {
+      entry.value.text = _profiles?.drafts[_editingPreset]?[entry.key] ?? '';
+    }
+  }
+
+  void _selectGainPreset(RpmPreset preset) {
+    _captureGainDraft();
+    setState(() {
+      _editingPreset = preset;
+      _showGainDraft();
+    });
+  }
+
+  void _showError(Object error) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('명령 실패: $error')));
+  }
+
+  Future<void> _stopAndWait() async {
+    // Finish an in-flight target write before beginning deceleration.
+    _profileStartTime = null;
+    while (_cmdWriteBusy) {
+      if (_rpmSequence.cancelled) return;
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    if (_rpmSequence.cancelled) return;
+    if (!_connected) throw StateError('장치 연결이 끊어졌습니다.');
+    _setRpmProfile(0);
+    final deadline = DateTime.now().add(
+      Duration(milliseconds: (_decelSec * 1000).ceil() + 15000),
+    );
+    while (_connected) {
+      if (_rpmSequence.cancelled) return;
+      // A new zero command and fresh telemetry are required even after reconnect.
+      if (hasStopped(
+        commandRpm: _currentCmdDispRpm,
+        measuredRpm: m.rpmDisp,
+        zeroCommandTime: _zeroCommandTime,
+        sampleTime: m.lastTelemTime,
+        now: DateTime.now(),
+      )) {
+        _profileStartTime = null;
+        return;
+      }
+      if (DateTime.now().isAfter(deadline)) {
+        throw TimeoutException('정지 확인 시간 초과. 속도와 게인을 확인하세요.');
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    throw StateError('장치 연결이 끊어졌습니다.');
+  }
 
   // model
   final _TelemetryModel m = _TelemetryModel();
@@ -645,6 +721,12 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
     _accelSecCtl.text = '0.5';
     _decelSecCtl.text = '0.5';
 
+    _rpmSequence = RpmSequence(
+      stopAndWait: _stopAndWait,
+      writeVelocity: (g) => _writeVelPid(g.velP, g.velI, g.velD),
+      writeCurrent: (g) => _writeCurPi(g.curP, g.curI),
+      start: _setRpmProfile,
+    );
     _init();
   }
 
@@ -660,11 +742,10 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
 
     final gr = double.tryParse(_gearRatioCtl.text.trim()) ?? kDefaultGearRatio;
     m.setGearRatio(gr);
-    _velP.text = _prefs?.getString('velP') ?? '';
-    _velI.text = _prefs?.getString('velI') ?? '';
-    _velD.text = _prefs?.getString('velD') ?? '';
-    _curP.text = _prefs?.getString('curP') ?? '';
-    _curI.text = _prefs?.getString('curI') ?? '';
+    _profiles = PidProfiles(_prefs!);
+    await _profiles!.load();
+    if (!mounted) return;
+    _showGainDraft();
 
     setState(() {});
 
@@ -794,7 +875,7 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
       });
 
       // auto read PID/PI
-      unawaited(_autoReadPid());
+      await _autoReadPid();
     } catch (_) {
       await _cleanupGatt();
       rethrow;
@@ -813,6 +894,12 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
   }
 
   Future<void> _cleanupGatt() async {
+    _rpmSequence.cancel();
+    _profileStartTime = null;
+    _zeroCommandTime = null;
+    _currentCmdDispRpm = 0;
+    m.setCommandDispRpm(0);
+    m.setRequestedDispRpm(0);
     _notifySub?.cancel();
     _notifySub = null;
 
@@ -849,22 +936,29 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
 
   // ---------- GATT R/W ----------
   Future<void> _writeTargetRad(double radPerSec) async {
-    if (_chTarget == null) return;
-    for (int i = 0; i < 3; i++) {
-      await _chTarget!.write(_f32le(radPerSec), withoutResponse: false);
-      final v = _chTarget!.read();
-      if (radPerSec == v) break;
+    final characteristic = _chTarget;
+    if (!_connected || characteristic == null) {
+      throw StateError('속도 제어 연결이 준비되지 않았습니다.');
     }
+    await characteristic.write(_f32le(radPerSec), withoutResponse: false);
   }
 
   Future<void> _writeVelPid(double p, double i, double d) async {
-    if (_chVelPid == null) return;
-    await _chVelPid!.write(_packF32List([p, i, d]), withoutResponse: false);
+    final characteristic = _chVelPid;
+    if (!_connected || characteristic == null) {
+      throw StateError('속도 PID 연결이 준비되지 않았습니다.');
+    }
+    await characteristic.write(_packF32List([p, i, d]), withoutResponse: false);
+    m.setVelPid(p, i, d);
   }
 
   Future<void> _writeCurPi(double p, double i) async {
-    if (_chCurPi == null) return;
-    await _chCurPi!.write(_packF32List([p, i]), withoutResponse: false);
+    final characteristic = _chCurPi;
+    if (!_connected || characteristic == null) {
+      throw StateError('전류 PI 연결이 준비되지 않았습니다.');
+    }
+    await characteristic.write(_packF32List([p, i]), withoutResponse: false);
+    m.setCurPi(p, i);
   }
 
   Future<(double, double, double)?> _readVelPid() async {
@@ -884,152 +978,45 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
   }
 
   // ---------- UI actions ----------
-  // Future<void> _sendDisplayRpm(String dispText) async {
-  //   final disp = double.tryParse(dispText.trim());
-  //   if (disp == null) return;
-  //
-  //   m.targetDispRpm = disp;
-  //
-  //   final actualRpm = disp * kCmdRpmScale;
-  //   final rad = actualRpm * kRpmToRad;
-  //   await _writeTargetRad(rad);
-  //
-  //   // stop이면 meter reset
-  //   if (disp.abs() <= kStopEpsRpm) {
-  //     m.wf.reset();
-  //     m.wrmsPct = null;
-  //     m.wow2sigmaPct = null;
-  //     m.metricNote = '';
-  //   }
-  // }
-
-  Future<void> _writeCommandDisplayRpm(double dispRpm) async {
-    m.setCommandDispRpm(dispRpm);
-    _currentCmdDispRpm = dispRpm;
-
-    final rad = _displayRpmToMotorRad(dispRpm);
-    await _writeTargetRad(rad);
-
-    if (dispRpm.abs() <= kStopEpsRpm) {
-      m.wf.reset();
-      m.wrmsPct = null;
-      m.wow2sigmaPct = null;
-      m.metricNote = '';
+  Future<void> _sendDisplayRpm(String text, {RpmPreset? preset}) async {
+    final target = double.tryParse(text.trim());
+    if (target == null || !target.isFinite) return;
+    if (target.abs() <= kStopEpsRpm) {
+      _rpmSequence.cancel();
+      _setRpmProfile(0);
+      return;
+    }
+    if (_rpmSequence.busy || _pidBusy || preset == null) return;
+    final gains = _profiles == null
+        ? null
+        : PidGains.parse(_profiles!.saved(preset));
+    if (gains == null) {
+      _showError('해당 RPM의 속도 PID와 전류 PI를 먼저 저장하세요.');
+      return;
+    }
+    try {
+      final operation = _rpmSequence.run(target, gains);
+      if (mounted) setState(() {});
+      await operation;
+    } catch (error) {
+      _rpmSequence.cancel();
+      _setRpmProfile(0);
+      _showError(error);
+    } finally {
+      if (mounted) setState(() {});
     }
   }
 
-  // Future<void> _sendDisplayRpm(String dispText) async {
-  //   final target = double.tryParse(dispText.trim());
-  //   if (target == null) return;
-  //
-  //   m.setRequestedDispRpm(target);
-  //
-  //   final start = _currentCmdDispRpm;
-  //   final delta = target - start;
-  //
-  //   if (delta.abs() <= 1e-9) {
-  //     await _writeCommandDisplayRpm(target);
-  //     return;
-  //   }
-  //
-  //   final bool isAccel = target.abs() > start.abs();
-  //   final double sec = isAccel ? _accelSec : _decelSec;
-  //
-  //   _rampTimer?.cancel();
-  //
-  //   if (sec <= 0) {
-  //     await _writeCommandDisplayRpm(target);
-  //     return;
-  //   }
-  //
-  //   final totalMs = (sec * 1000.0).round();
-  //   final stepMs = kRampTick.inMilliseconds;
-  //   final steps = math.max(1, (totalMs / stepMs).ceil());
-  //
-  //   int i = 0;
-  //   _rampTimer = Timer.periodic(kRampTick, (timer) async {
-  //     i++;
-  //     final a = (i / steps).clamp(0.0, 1.0);
-  //     final cmd = start + (target - start) * a;
-  //     await _writeCommandDisplayRpm(cmd);
-  //
-  //     if (i >= steps) {
-  //       timer.cancel();
-  //       await _writeCommandDisplayRpm(target);
-  //     }
-  //   });
-  // }
-  // Future<void> _sendDisplayRpm(String dispText) async {
-  //   final target = double.tryParse(dispText.trim());
-  //   if (target == null) return;
-  //
-  //   _requestedTargetDispRpm = target;
-  //   m.setRequestedDispRpm(target);
-  // }
-
-  Future<void> _sendDisplayRpm(String dispText) async {
-    final target = double.tryParse(dispText.trim());
-    if (target == null) return;
-
+  void _setRpmProfile(double target) {
     final start = _currentCmdDispRpm;
-    final isAccel = target.abs() > start.abs();
-    final sec = isAccel ? _accelSec : _decelSec;
-
-    _requestedTargetDispRpm = target;
     m.setRequestedDispRpm(target);
-
     _profileStartDispRpm = start;
     _profileTargetDispRpm = target;
-    _profileDurationSec = sec;
+    _profileDurationSec = target.abs() > start.abs() ? _accelSec : _decelSec;
     _profileStartTime = DateTime.now();
+    _zeroCommandTime = null;
   }
 
-  // Future<void> _commandLoopTick() async {
-  //   if (!_connected) return;
-  //   if (_cmdWriteBusy) return;
-  //
-  //   final target = _requestedTargetDispRpm;
-  //   final current = _currentCmdDispRpm;
-  //   final dt = kRampTick.inMilliseconds / 1000.0;
-  //
-  //   final bool isAccel = target.abs() > current.abs();
-  //   final sec = isAccel ? _accelSec : _decelSec;
-  //
-  //   double next;
-  //   if (sec <= 0) {
-  //     next = target;
-  //   } else {
-  //     final maxDelta = (target - current).sign *
-  //         ((target - current).abs() / sec * dt);
-  //
-  //     final remaining = target - current;
-  //     if (remaining.abs() <= maxDelta.abs()) {
-  //       next = target;
-  //     } else {
-  //       next = current + maxDelta;
-  //     }
-  //   }
-  //
-  //   if ((next - current).abs() <= 1e-9) return;
-  //
-  //   _cmdWriteBusy = true;
-  //   try {
-  //     _currentCmdDispRpm = next;
-  //     m.setCommandDispRpm(next);
-  //
-  //     final rad = _displayRpmToMotorRad(next);
-  //     await _writeTargetRad(rad);
-  //
-  //     if (next.abs() <= kStopEpsRpm) {
-  //       m.wf.reset();
-  //       m.wrmsPct = null;
-  //       m.wow2sigmaPct = null;
-  //       m.metricNote = '';
-  //     }
-  //   } finally {
-  //     _cmdWriteBusy = false;
-  //   }
-  // }
   Future<void> _commandLoopTick() async {
     if (!_connected) return;
     if (_cmdWriteBusy) return;
@@ -1054,10 +1041,19 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
 
     _cmdWriteBusy = true;
     try {
+      await _writeTargetRad(_displayRpmToMotorRad(next));
       _currentCmdDispRpm = next;
       m.setCommandDispRpm(next);
-      debugPrint("next: $next");
-      await _writeTargetRad(_displayRpmToMotorRad(next));
+      if (next.abs() <= kStopEpsRpm) {
+        _zeroCommandTime ??= DateTime.now();
+        m.wf.reset();
+        m.wrmsPct = null;
+        m.wow2sigmaPct = null;
+      }
+    } catch (error) {
+      _rpmSequence.cancel();
+      _profileStartTime = null;
+      _showError(error);
     } finally {
       _cmdWriteBusy = false;
     }
@@ -1070,56 +1066,46 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
 
     try {
       final vp = await _readVelPid();
-      if (vp != null) {
-        m.setVelPid(vp.$1, vp.$2, vp.$3);
-
-        // 타이핑 중 덮어쓰기 방지: 필드 비어있을 때만 채움
-        if (_velP.text.isEmpty) _velP.text = vp.$1.toStringAsFixed(6);
-        if (_velI.text.isEmpty) _velI.text = vp.$2.toStringAsFixed(6);
-        if (_velD.text.isEmpty) _velD.text = vp.$3.toStringAsFixed(6);
-      }
-
       final cp = await _readCurPi();
-      if (cp != null) {
-        m.setCurPi(cp.$1, cp.$2);
-        if (_curP.text.isEmpty) _curP.text = cp.$1.toStringAsFixed(6);
-        if (_curI.text.isEmpty) _curI.text = cp.$2.toStringAsFixed(6);
+      if (vp != null) m.setVelPid(vp.$1, vp.$2, vp.$3);
+      if (cp != null) m.setCurPi(cp.$1, cp.$2);
+      if (vp != null && cp != null && _profiles != null && mounted) {
+        _captureGainDraft();
+        await _profiles!.fillMissingFromDevice(
+          PidGains(vp.$1, vp.$2, vp.$3, cp.$1, cp.$2),
+        );
+        if (mounted) _showGainDraft();
       }
+    } catch (error) {
+      _showError(error);
     } finally {
       _pidBusy = false;
       if (mounted) setState(() {});
     }
   }
 
-  Future<void> _applyVelPid() async {
-    final p = double.tryParse(_velP.text.trim());
-    final i = double.tryParse(_velI.text.trim());
-    final d = double.tryParse(_velD.text.trim());
-    if (p == null || i == null || d == null) return;
+  Future<void> _applyVelPid() => _saveGainFields(['velP', 'velI', 'velD']);
 
-    await _prefs?.setString('velP', _velP.text.trim());
-    await _prefs?.setString('velI', _velI.text.trim());
-    await _prefs?.setString('velD', _velD.text.trim());
+  Future<void> _applyCurPi() => _saveGainFields(['curP', 'curI']);
 
-    await _writeVelPid(p, i, d);
-
-    // readback
-    final vp = await _readVelPid();
-    if (vp != null) m.setVelPid(vp.$1, vp.$2, vp.$3);
-  }
-
-  Future<void> _applyCurPi() async {
-    final p = double.tryParse(_curP.text.trim());
-    final i = double.tryParse(_curI.text.trim());
-    if (p == null || i == null) return;
-
-    await _prefs?.setString('curP', _curP.text.trim());
-    await _prefs?.setString('curI', _curI.text.trim());
-
-    await _writeCurPi(p, i);
-
-    final cp = await _readCurPi();
-    if (cp != null) m.setCurPi(cp.$1, cp.$2);
+  Future<void> _saveGainFields(List<String> fields) async {
+    if (_profiles == null || _rpmSequence.busy || _pidBusy) return;
+    _captureGainDraft();
+    final preset = _editingPreset;
+    final values = _profiles!.drafts[preset]!;
+    if (fields.any((key) {
+      final value = double.tryParse(values[key] ?? '');
+      return value == null || !value.isFinite;
+    })) {
+      _showError('유효한 게인 값을 입력하세요.');
+      return;
+    }
+    await _profiles!.save(preset, fields);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('게인 저장 완료. RPM 버튼을 누르면 적용됩니다.')),
+      );
+    }
   }
 
   Future<void> _savePresets() async {
@@ -1139,7 +1125,8 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
     _connSub?.cancel();
     _notifySub?.cancel();
 
-    _rampTimer?.cancel();
+    _cmdLoopTimer?.cancel();
+    _rpmSequence.cancel();
 
     _gearRatioCtl.dispose();
     _accelSecCtl.dispose();
@@ -1217,8 +1204,9 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
                 child: SizedBox(
                   height: 48,
                   child: ElevatedButton(
-                    onPressed: _connected
-                        ? () => _sendDisplayRpm(_p1.text)
+                    onPressed: (_connected && !_rpmSequence.busy && !_pidBusy)
+                        ? () =>
+                              _sendDisplayRpm(_p1.text, preset: RpmPreset.rpm33)
                         : null,
                     child: const Text("33.3 RPM"),
                   ),
@@ -1229,8 +1217,9 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
                 child: SizedBox(
                   height: 48,
                   child: ElevatedButton(
-                    onPressed: _connected
-                        ? () => _sendDisplayRpm(_p2.text)
+                    onPressed: (_connected && !_rpmSequence.busy && !_pidBusy)
+                        ? () =>
+                              _sendDisplayRpm(_p2.text, preset: RpmPreset.rpm45)
                         : null,
                     child: const Text("45 RPM"),
                   ),
@@ -1278,11 +1267,7 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
 
   Widget _buildSettingsPage() {
     return ListView(
-      children: [
-        _pidCard(),
-        const SizedBox(height: 12),
-        _controlCard(),
-      ],
+      children: [_pidCard(), const SizedBox(height: 12), _controlCard()],
     );
   }
 
@@ -1411,13 +1396,27 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
               children: [
                 const Expanded(child: Text("PID / PI 설정")),
                 OutlinedButton(
-                  onPressed: (_connected && !_pidBusy) ? _autoReadPid : null,
+                  onPressed: (_connected && !_pidBusy && !_rpmSequence.busy)
+                      ? _autoReadPid
+                      : null,
                   child: Text(_pidBusy ? "읽는 중..." : "자동 읽기"),
                 ),
               ],
             ),
             const SizedBox(height: 10),
 
+            SegmentedButton<RpmPreset>(
+              segments: const [
+                ButtonSegment(value: RpmPreset.rpm33, label: Text('33.3 RPM')),
+                ButtonSegment(value: RpmPreset.rpm45, label: Text('45 RPM')),
+              ],
+              selected: {_editingPreset},
+              onSelectionChanged: (selected) =>
+                  _selectGainPreset(selected.first),
+            ),
+            const SizedBox(height: 8),
+            const Text('속도별 게인을 저장한 뒤 RPM 버튼을 누르면 적용됩니다.'),
+            const SizedBox(height: 10),
             const Text("Velocity PID (float[3])"),
             const SizedBox(height: 6),
             Row(
@@ -1429,8 +1428,11 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
                 Expanded(child: _numField(_velD, "D")),
                 const SizedBox(width: 8),
                 ElevatedButton(
-                  onPressed: _connected ? _applyVelPid : null,
-                  child: const Text("적용"),
+                  onPressed:
+                      (_profiles != null && !_rpmSequence.busy && !_pidBusy)
+                      ? _applyVelPid
+                      : null,
+                  child: const Text("저장"),
                 ),
               ],
             ),
@@ -1445,8 +1447,11 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
                 Expanded(child: _numField(_curI, "I")),
                 const SizedBox(width: 8),
                 ElevatedButton(
-                  onPressed: _connected ? _applyCurPi : null,
-                  child: const Text("적용"),
+                  onPressed:
+                      (_profiles != null && !_rpmSequence.busy && !_pidBusy)
+                      ? _applyCurPi
+                      : null,
+                  child: const Text("저장"),
                 ),
               ],
             ),
@@ -1538,10 +1543,13 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
                 ),
                 const SizedBox(width: 8),
                 ElevatedButton(
-                  onPressed: _connected
+                  onPressed: (_connected && !_rpmSequence.busy && !_pidBusy)
                       ? () async {
                           await _savePresets();
-                          await _sendDisplayRpm(_p1.text);
+                          await _sendDisplayRpm(
+                            _p1.text,
+                            preset: RpmPreset.rpm33,
+                          );
                         }
                       : null,
                   child: const Text("전송1"),
@@ -1567,10 +1575,13 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
                 ),
                 const SizedBox(width: 8),
                 ElevatedButton(
-                  onPressed: _connected
+                  onPressed: (_connected && !_rpmSequence.busy && !_pidBusy)
                       ? () async {
                           await _savePresets();
-                          await _sendDisplayRpm(_p2.text);
+                          await _sendDisplayRpm(
+                            _p2.text,
+                            preset: RpmPreset.rpm45,
+                          );
                         }
                       : null,
                   child: const Text("전송2"),
