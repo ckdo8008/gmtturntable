@@ -1,0 +1,3 @@
+﻿List of devices attached
+H03124D1F00327         device product:IM-H031 model:IM_H031 device:IM-H031 transport_id:5
+

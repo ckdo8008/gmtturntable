@@ -1,0 +1,16 @@
+{
+  "observations.json": "56ef240f7a69a7dc0fad9935216943f63023d7e4e035f4544a26ec6a75943618",
+  "REPORT-ko.md": "cc228aef49a93d3fa97850c29e88d8701c4b4f5ca51a4c3460a41b819ff6871d",
+  "v059_baseline_events.jsonl": "2313ed77efab17150da9c113de18bcb99c14d42aa63b8d8927d9ec75ab7f2f01",
+  "v059_baseline_log.txt": "1c8b309d5af63c037db94e16014a1b54466d9363e8907cc97d44f16f5f9daba0",
+  "v059_cache_events.jsonl": "a146229b18dfb64539796c8f627a4988810783a4f65d46ff81236f8716d7d00f",
+  "v059_cache_log.txt": "ca4f93cb8d3d27305bd19c1cdfb01b7852c38ec9400f29e115994c2988955cfd",
+  "v059_failure_status_log.txt": "dc669bc7ee5ab9c13972abdec92c82d10277238c9520298700317cbbc2007138",
+  "v059_motion_summary.json": "d36c333ab08b120adfb179ed6b716d162271620a60bdd43b915fbc1b7f875262",
+  "v059_postpower_events.jsonl": "1b51e2975e6e4a6d6aebcee019dbb46826cd9ca485799a9ec70de666aa16a1e6",
+  "v059_postpower_log.txt": "6f8c8112ae0a78fafdcc27fc18e1c598451628deefd55c3242b5994fb43b7a2f",
+  "v059_resume_events.jsonl": "3447709f98f4ed60f0dd6aa448515817d1562a10bcc4bab2c104fcd0f04233ab",
+  "v059_resume_log.txt": "265b95f5c0afdd5291fca1d9ea97124a9021ff5de7b7140b09fb695895c06ee6",
+  "v059_validation_audit_test.dart": "905681760258f548f03ae80ef5cc606b7f01b82bf5a10a12fb6d4af34d63ea6f",
+  "v059_validation_probe.dart": "34e397761d938392b506e11ca89a5b6ee9d39854fb3db8e7d3f02f50c7a0e786"
+}

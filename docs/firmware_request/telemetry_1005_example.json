@@ -1,0 +1,48 @@
+{
+  "source": "BLE 2.2 baseline: 1005 20ms telemetry synthetic example",
+  "synthetic": true,
+  "hardware_verified": false,
+  "characteristic_uuid": "c0de1005-1d7a-4b2a-9d2f-000000000002",
+  "byte_order": "little-endian",
+  "notification_length": 88,
+  "hex": "42 54 01 03 32 00 00 00 00 00 4c 00 02 04 60 00 00 00 00 00 08 07 06 05 04 03 02 01 00 00 00 00 00 00 00 00 30 00 00 00 09 00 00 00 00 00 00 00 32 00 00 00 40 42 0f 00 00 00 00 00 34 44 0f 00 00 00 00 00 0f 00 ab aa 6a 00 ab aa 6a 00 00 00 80 00 27 06 00 00 03 00",
+  "fragment_header": {
+    "magic": "0x5442",
+    "version": 1,
+    "flags": 3,
+    "message_id": 50,
+    "offset": 0,
+    "total": 76
+  },
+  "logical_header": {
+    "major": 2,
+    "kind": 4,
+    "opcode": "0x0060",
+    "request_id": 0,
+    "boot": "0x0102030405060708",
+    "token": "0",
+    "payload_length": 48,
+    "status": 0
+  },
+  "telemetry_payload": {
+    "control_session": "9",
+    "cycle": 50,
+    "begin_us": "1000000",
+    "rx_us": "1000500",
+    "controlword": "0x000f",
+    "target_velocity_raw": 6990507,
+    "actual_velocity_raw": 6990507,
+    "position_raw": 8388608,
+    "statusword": "0x0627",
+    "drive_error": 0,
+    "wkc_signed": 3
+  },
+  "conversion_example": {
+    "ratio_n": 10,
+    "ratio_d": 1,
+    "ratio_source": "example assumption, not present in 1005 payload; obtain actual ratio from STATUS",
+    "motor_rpm_expression": "6990507 * 60 / 8388608",
+    "output_estimated_rpm_expression": "6990507 * 60 / 8388608 / 10",
+    "note": "position_raw is not unwrapped_counts or a session-relative rotation count; positive raw does not establish physical CW"
+  }
+}

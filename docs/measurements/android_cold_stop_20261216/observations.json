@@ -1,0 +1,50 @@
+{
+  "date": "2026-12-16",
+  "timezone": "Asia/Seoul",
+  "original_app_pid": 15624,
+  "initial_error": "writeCharacteristic GATT_UNLIKELY (14)",
+  "initial_error_times": [
+    "17:45:15.798",
+    "17:45:20.574"
+  ],
+  "original_opcode": null,
+  "original_request_id": null,
+  "original_write_fragment": null,
+  "original_root_cause": null,
+  "user_followup": "Disconnected/reconnected, operated 33.3RPM and stopped",
+  "followup_app_pid": 16700,
+  "source": "app cached fields, not new developer-issued GATT reads or commands",
+  "followup_boot": "8083822865178287434",
+  "observed_stop_final": {
+    "opcode": "0x23",
+    "request": 23,
+    "kind": 2,
+    "status": 0
+  },
+  "snapshot_values_are_sequential": true,
+  "snapshots": [
+    {
+      "app_status_at": "17:53:04.852165",
+      "done": 41319,
+      "source": "cached report stdout file, partial text encoding damage"
+    },
+    {
+      "app_status_at": "17:53:23.768204",
+      "done": 41334,
+      "source": "selected fields printed in tool transcript"
+    },
+    {
+      "inspected_at": "17:59:10.209243",
+      "done": 42203,
+      "source": "full UTF-8 cached report file"
+    }
+  ],
+  "new_apk_sha256": "A146DF3C175EF3BEC711AE73B70617E436060D551ED736FA7D998882F6233F7E",
+  "apk_installed": true,
+  "main_activity_resumed": true,
+  "tests_passed": 583,
+  "analyzer_clean": true,
+  "build_exit_code": 0,
+  "new_apk_hardware_stop_reproduction_tested": false,
+  "developer_issued_stop_start_initialize_recovery": false
+}

@@ -1,0 +1,124 @@
+{
+  "command_counts": {
+    "1": 2,
+    "81": 28,
+    "16": 1,
+    "64": 26,
+    "49": 3,
+    "82": 5,
+    "83": 1,
+    "84": 6,
+    "85": 1,
+    "34": 1,
+    "35": 1,
+    "2": 1
+  },
+  "running_samples": [
+    {
+      "host": "2026-12-16T15:38:51.100164",
+      "feedback_us": "665797047",
+      "age_us": 9281,
+      "session": "11736912114371215158",
+      "target": -6990507,
+      "velocity": -6346733,
+      "CW": "0xf",
+      "SW": "0x637",
+      "error": 0,
+      "WKC": 3
+    },
+    {
+      "host": "2026-12-16T15:38:51.294708",
+      "feedback_us": "665897047",
+      "age_us": 6230,
+      "session": "11736912114371215158",
+      "target": -6990507,
+      "velocity": -6700818,
+      "CW": "0xf",
+      "SW": "0x637",
+      "error": 0,
+      "WKC": 3
+    },
+    {
+      "host": "2026-12-16T15:38:51.587063",
+      "feedback_us": "666277047",
+      "age_us": 16249,
+      "session": "11736912114371215158",
+      "target": -6990507,
+      "velocity": -6943854,
+      "CW": "0xf",
+      "SW": "0x637",
+      "error": 0,
+      "WKC": 3
+    },
+    {
+      "host": "2026-12-16T15:38:51.879388",
+      "feedback_us": "666577047",
+      "age_us": 8731,
+      "session": "11736912114371215158",
+      "target": -6990507,
+      "velocity": -7008491,
+      "CW": "0xf",
+      "SW": "0x637",
+      "error": 0,
+      "WKC": 3
+    },
+    {
+      "host": "2026-12-16T15:38:52.172084",
+      "feedback_us": "666877047",
+      "age_us": 1242,
+      "session": "11736912114371215158",
+      "target": -6990507,
+      "velocity": -7016674,
+      "CW": "0xf",
+      "SW": "0x637",
+      "error": 0,
+      "WKC": 3
+    },
+    {
+      "host": "2026-12-16T15:38:52.562020",
+      "feedback_us": "667217047",
+      "age_us": 3027,
+      "session": "11736912114371215158",
+      "target": -6990507,
+      "velocity": -7058005,
+      "CW": "0xf",
+      "SW": "0x637",
+      "error": 0,
+      "WKC": 3
+    }
+  ],
+  "stop_timeline": [
+    {
+      "event": "stop_deadline_armed",
+      "stage": "resume",
+      "host": "2026-12-16T15:38:51.004834",
+      "elapsed_us": 25437046,
+      "delay_ms": 3000
+    },
+    {
+      "event": "stop_requested",
+      "stage": "resume",
+      "host": "2026-12-16T15:38:54.007920",
+      "elapsed_us": 28440152,
+      "reason": "RUNNING-final +3s deadline",
+      "running_elapsed_us": 3003320
+    },
+    {
+      "event": "att_send_begin",
+      "stage": "resume",
+      "host": "2026-12-16T15:38:54.011012",
+      "elapsed_us": 28443199,
+      "opcode": 35,
+      "request_id": 22
+    },
+    {
+      "event": "stop_result",
+      "stage": "resume",
+      "host": "2026-12-16T15:38:56.964158",
+      "elapsed_us": 31396584,
+      "raw": "020223001600000089bd7841a319f56f03000000000000000c00000004010f00363f131962e3e1a2",
+      "valid_running_samples": 5,
+      "position_delta": -9239708
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "date": "2026-12-17",
+  "timezone": "Asia/Seoul",
+  "features": [
+    "per-device independent button target microRPM",
+    "native default33?/45preserved",
+    "runtime exact ratio/motor-limit validation before commands and after asynchronous stages",
+    "loadtype rigid/highinertia/softbody preserving existing tuning mode"
+  ],
+  "tests_passed": 729,
+  "new_tests": 86,
+  "modified_files_analyzer_clean": 13,
+  "build_exit_code": 0,
+  "apk": "build/ac_servo_button_targets_load_type.apk",
+  "apk_sha256": "1FA51F09CA8E5720B91B83A57B88DC8468F7DB12E2C5B506957B24595F51E990",
+  "operator_confirmed_stopped": true,
+  "installed": true,
+  "main_activity_resumed": true,
+  "startup_pid": 23229,
+  "developer_executed_motor_or_loadtype_commands": false,
+  "hardware_parameter_acceptance_or_motion_tested": false
+}

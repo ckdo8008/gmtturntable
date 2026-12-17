@@ -1,0 +1,20 @@
+{
+  "ac_servo_cold_play_widget_test.dart": "ebe2b48ec9b27508c22958bad6c96ec22bc8ff28030510e2a7ec2d56f3fe47f6",
+  "ac_servo_controller.dart": "ff3c722385cebd181a60f5097b416961fcce6a34707ec4fd4e536831ec620c50",
+  "ac_servo_controller_test.dart": "c852c9b71848c719e83adda39afbe370ca5a5f9250962e5efc00c0efa4a1ad42",
+  "ac_servo_fault_panel.dart": "f91c2c4d171b1b358151a49c049b01cf118d23a500ef680dc7ff4fc05d7aed5c",
+  "ac_servo_page.dart": "8f1cba433adcc1e9e10aa516498f2df34e58d5725db9e37547c54d90cf80587e",
+  "ac_servo_preparation_panel.dart": "c4e0c67fd6849a45be7b55d7b874d25455105d6d72cd26b3e94fc6b23a872b1d",
+  "ac_servo_preparation_panel_test.dart": "c548b01527fa9375ea2c1a2cd18912df9690a63cd04bc344f60dd0b79a876f67",
+  "cold_preset_final_analyze.txt": "735e0382890764a8c884a2c1516e966f45f6690e531eafdafb2daece78d8b5ff",
+  "cold_preset_final_build.txt": "010c7ff89d1f593268169b53cb831393c08e479a63c98c91ba2ed08205613fbf",
+  "cold_preset_final_tests.txt": "becdabc3b23724b7dffa28cc60db7cdeb40b6c2d9b09945f7d6990654c1fc694",
+  "cold_preset_normal_startup_log.txt": "dbc3629cee066d81ccae7850f68742b5e3c3de8e928fc7d1d6503af8f2877326",
+  "cold_preset_original_app_log.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "cold_start_diagnostic.dart": "0c92668864cba4eabddfe681056a68879602d8eaf6bb06c03d8a2d22298e37be",
+  "cold_start_diagnostic.jsonl": "9f500a667ab747b0eefbea930d5eafbd76f7d435baa04458a1dd169ae71804de",
+  "cold_start_diagnostic_log.txt": "c72b6faf4e9563c74723a79f34a6388f61e191da809796f75b2a42ea65820cce",
+  "cold_start_diagnostic_summary.json": "5b6fd70782d5dee6210b59f674413eb952f27413dfa09a1d04ee4c26e9980ad3",
+  "observations.json": "27dd8cff8396de2b17d4ab6d7c952239582ff80dfa1e80415d9fb6a00937a0c1",
+  "REPORT-ko.md": "b8fe5a88ed9a95306220c1a62bffdb865c23d68e55870d662f95dca4dc158415"
+}

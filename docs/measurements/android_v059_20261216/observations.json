@@ -1,0 +1,23 @@
+{
+  "date": "2026-12-16",
+  "operator_full_power_cycle_confirmed": true,
+  "operator_pretrial_stopped_no_anomaly": true,
+  "operator_posttrial_stop_confirmation": null,
+  "firmware_image_sha256": null,
+  "info_protocol": "2.3",
+  "info_features": "0x7FFF",
+  "boot_before": "15046052068276640531",
+  "boot_after": "8067382496472907145",
+  "start_count": 1,
+  "stop_count": 1,
+  "initialize_count": 1,
+  "mode_write_count": 1,
+  "pdo_apply_count": 1,
+  "prepare_off_count": 1,
+  "stop_journal_generation": 39047,
+  "final_after_read_generation": 39212,
+  "settings_preserved": true,
+  "software_success": true,
+  "actual_recover_execution": false,
+  "final_apk_sha256": "f09703eca39c94e74cbd3d9f0a28460032123f63c622491041a72fba2f6e8f3d"
+}

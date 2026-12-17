@@ -13,6 +13,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'rpm_sequence.dart';
 import 'rpm_settings.dart';
+import 'controller_selection_page.dart';
+import 'ac_servo_page.dart';
+import 'ac_servo_controller.dart';
+import 'turntable_plot.dart';
+import 'wow_flutter_meter.dart';
 
 // ================== Device / BLE ==================
 const String kDeviceName = 'FOC_TURNTABLE';
@@ -75,17 +80,43 @@ void main() {
 
   FlutterBluePlus.setLogLevel(LogLevel.info, color: false);
 
-  runApp(
-    MaterialApp(
+  runApp(const GmtTurntableApp());
+}
+
+class GmtTurntableApp extends StatefulWidget {
+  const GmtTurntableApp({super.key});
+
+  @override
+  State<GmtTurntableApp> createState() => _GmtTurntableAppState();
+}
+
+class _GmtTurntableAppState extends State<GmtTurntableApp> {
+  // Keep boot-bound RAM backup references while switching controller screens.
+  final _servo = AcServoController();
+
+  @override
+  void dispose() {
+    _servo.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
       theme: ThemeData(
         useMaterial3: true,
         colorSchemeSeed: Colors.blue,
         textTheme: GoogleFonts.nanumGothicTextTheme(),
       ),
-      home: const FocBlePage(),
+      home: ControllerSelectionPage(
+        pageBuilder: (type) => switch (type) {
+          MotorControllerType.foc => const FocBlePage(),
+          MotorControllerType.acServo => AcServoPage(controller: _servo),
+        },
+      ),
       debugShowCheckedModeBanner: false,
-    ),
-  );
+    );
+  }
 }
 
 // ===============================
@@ -113,11 +144,7 @@ Uint8List _packF32List(List<double> v) {
 // ===============================
 // Plot + Model
 // ===============================
-class _PlotPoint {
-  final double t; // seconds
-  final double v;
-  _PlotPoint(this.t, this.v);
-}
+typedef _PlotPoint = TurntablePlotPoint;
 
 class _TelemetryModel extends ChangeNotifier {
   // // Latest telemetry
@@ -307,220 +334,6 @@ class _TelemetryModel extends ChangeNotifier {
 }
 
 // ===============================
-// Wow/Flutter Meter (표준형 통계 + 가중 근사)
-// ===============================
-class WowFlutterMeter {
-  WowFlutterMeter({required this.windowSec});
-  final double windowSec;
-
-  // raw dev% buffer
-  final List<_WfPoint> _buf = [];
-
-  // last weighted dev for plot
-  double lastWeightedDevPct = 0.0;
-
-  // filter state
-  final _Biquad _bp = _Biquad();
-  final _Biquad _lp = _Biquad();
-  bool _ready = false;
-
-  double? _fs;
-
-  void updateFs(double fs) {
-    _fs = fs;
-    _recalc();
-  }
-
-  void _recalc() {
-    if (_fs == null || _fs! <= 0) return;
-    final fs = _fs!;
-    final f0 = math.min(4.0, fs * 0.45); // 4Hz center (근사)
-    final fLp = math.min(200.0, fs * 0.45);
-
-    _bp.setBandpass(fs: fs, f0: f0, q: 1.0);
-    _lp.setLowpass(fs: fs, f0: fLp, q: 0.707);
-    _ready = true;
-  }
-
-  void reset() {
-    _buf.clear();
-    lastWeightedDevPct = 0.0;
-    _bp.reset();
-    _lp.reset();
-  }
-
-  void pushSampleOnly(double devPctRaw) {
-    final nowSec = DateTime.now().millisecondsSinceEpoch / 1000.0;
-    _buf.add(_WfPoint(nowSec, devPctRaw));
-    final cutoff = nowSec - windowSec;
-    while (_buf.isNotEmpty && _buf.first.tSec < cutoff) {
-      _buf.removeAt(0);
-    }
-
-    // update lastWeighted for plot quickly
-    if (_buf.length >= 2) {
-      final mean = _mean();
-      final x = devPctRaw - mean;
-      double y = x;
-      if (_ready) {
-        y = _bp.process(y);
-        y = _lp.process(y);
-      }
-      lastWeightedDevPct = y;
-    }
-  }
-
-  _WfResult? computeNow() {
-    if (_buf.length < 50) return null;
-
-    // ----- UNWEIGHTED (다른 앱과 스케일 맞추기 좋음) -----
-    final mean = _mean();
-    double sumSq = 0.0;
-    double sum = 0.0;
-    double sum2 = 0.0;
-
-    for (final p in _buf) {
-      final x = p.y - mean; // dev% mean 제거
-      sumSq += x * x;
-      sum += x;
-      sum2 += x * x;
-    }
-
-    final n = _buf.length.toDouble();
-    final rms = math.sqrt(sumSq / n);
-
-    // stddev = sqrt(E[x^2] - E[x]^2)
-    final ex = sum / n;
-    final ex2 = sum2 / n;
-    final std = math.sqrt(math.max(0.0, ex2 - ex * ex));
-    final twoSigma = 2.0 * std;
-
-    // ----- WEIGHTED (현재 근사 필터) -----
-    final bp = _Biquad.cloneOf(_bp);
-    final lp = _Biquad.cloneOf(_lp);
-
-    double wSumSq = 0.0;
-    double wSum = 0.0;
-    double wSum2 = 0.0;
-
-    for (final p in _buf) {
-      final x0 = p.y - mean;
-      double y = x0;
-      if (_ready) {
-        y = bp.process(y);
-        y = lp.process(y);
-      }
-      wSumSq += y * y;
-      wSum += y;
-      wSum2 += y * y;
-    }
-
-    final wRms = math.sqrt(wSumSq / n);
-    final wEx = wSum / n;
-    final wEx2 = wSum2 / n;
-    final wStd = math.sqrt(math.max(0.0, wEx2 - wEx * wEx));
-    final wTwoSigma = 2.0 * wStd;
-
-    return _WfResult(
-      wrmsPct: rms,
-      twoSigmaPct: twoSigma,
-      wWrmsPct: wRms,
-      wTwoSigmaPct: wTwoSigma,
-    );
-  }
-
-  double _mean() {
-    double s = 0.0;
-    for (final p in _buf) s += p.y;
-    return s / _buf.length;
-  }
-}
-
-class _WfPoint {
-  final double tSec;
-  final double y;
-  _WfPoint(this.tSec, this.y);
-}
-
-class _WfResult {
-  final double wrmsPct; // (표시용: UNWEIGHTED)
-  final double twoSigmaPct; // (표시용: UNWEIGHTED)
-  final double wWrmsPct; // (참고용: WEIGHTED)
-  final double wTwoSigmaPct; // (참고용: WEIGHTED)
-  _WfResult({
-    required this.wrmsPct,
-    required this.twoSigmaPct,
-    required this.wWrmsPct,
-    required this.wTwoSigmaPct,
-  });
-}
-
-// RBJ biquad
-class _Biquad {
-  double b0 = 1, b1 = 0, b2 = 0, a0 = 1, a1 = 0, a2 = 0;
-  double z1 = 0, z2 = 0;
-
-  _Biquad();
-
-  _Biquad.cloneOf(_Biquad other) {
-    b0 = other.b0;
-    b1 = other.b1;
-    b2 = other.b2;
-    a0 = other.a0;
-    a1 = other.a1;
-    a2 = other.a2;
-    z1 = 0;
-    z2 = 0;
-  }
-
-  void reset() {
-    z1 = 0;
-    z2 = 0;
-  }
-
-  double process(double x) {
-    final y = (b0 / a0) * x + z1;
-    z1 = (b1 / a0) * x - (a1 / a0) * y + z2;
-    z2 = (b2 / a0) * x - (a2 / a0) * y;
-    return y;
-  }
-
-  void setLowpass({required double fs, required double f0, required double q}) {
-    final w0 = 2.0 * math.pi * f0 / fs;
-    final cosw0 = math.cos(w0);
-    final sinw0 = math.sin(w0);
-    final alpha = sinw0 / (2.0 * q);
-
-    b0 = (1.0 - cosw0) / 2.0;
-    b1 = 1.0 - cosw0;
-    b2 = (1.0 - cosw0) / 2.0;
-    a0 = 1.0 + alpha;
-    a1 = -2.0 * cosw0;
-    a2 = 1.0 - alpha;
-    reset();
-  }
-
-  void setBandpass({
-    required double fs,
-    required double f0,
-    required double q,
-  }) {
-    final w0 = 2.0 * math.pi * f0 / fs;
-    final cosw0 = math.cos(w0);
-    final sinw0 = math.sin(w0);
-    final alpha = sinw0 / (2.0 * q);
-
-    b0 = sinw0 / 2.0;
-    b1 = 0.0;
-    b2 = -sinw0 / 2.0;
-    a0 = 1.0 + alpha;
-    a1 = -2.0 * cosw0;
-    a2 = 1.0 - alpha;
-    reset();
-  }
-}
-
-// ===============================
 // UI Page
 // ===============================
 class FocBlePage extends StatefulWidget {
@@ -531,6 +344,16 @@ class FocBlePage extends StatefulWidget {
 
 class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
   int _currentPageIndex = 0;
+  bool _closing = false;
+  bool _allowPop = false;
+  bool _connecting = false;
+  int _generation = 0;
+  int _scanGeneration = 0;
+  Future<void>? _scanTask;
+  Future<void>? _connectionTask;
+
+  bool get _active => mounted && !_closing;
+  bool _isCurrent(int generation) => _active && generation == _generation;
 
   // BLE
   BluetoothDevice? _device;
@@ -566,7 +389,7 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
   int? _lastRssi;
   DateTime? _lastSeen;
 
-  bool get _connected => _device != null && _device!.isConnected;
+  bool get _connected => _active && _device != null && _device!.isConnected;
   bool get _reachableNow =>
       _found &&
       _lastSeen != null &&
@@ -622,7 +445,7 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
   }
 
   void _showError(Object error) {
-    if (!mounted) return;
+    if (!_active) return;
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(SnackBar(content: Text('명령 실패: $error')));
@@ -664,6 +487,7 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
 
   // model
   final _TelemetryModel m = _TelemetryModel();
+  TurntablePlotBounds? _plotBounds;
 
   double get _gearRatio {
     final v = double.tryParse(_gearRatioCtl.text.trim());
@@ -689,17 +513,21 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
   }
 
   Future<void> _applyDriveSettings() async {
-    final gear = double.tryParse(_gearRatioCtl.text.trim());
-    final acc = double.tryParse(_accelSecCtl.text.trim());
-    final dec = double.tryParse(_decelSecCtl.text.trim());
+    final gearText = _gearRatioCtl.text.trim();
+    final accelText = _accelSecCtl.text.trim();
+    final decelText = _decelSecCtl.text.trim();
+    final gear = double.tryParse(gearText);
+    final acc = double.tryParse(accelText);
+    final dec = double.tryParse(decelText);
 
     if (gear == null || gear <= 0) return;
     if (acc == null || acc < 0) return;
     if (dec == null || dec < 0) return;
 
-    await _prefs?.setString('gearRatio', _gearRatioCtl.text.trim());
-    await _prefs?.setString('accelSec', _accelSecCtl.text.trim());
-    await _prefs?.setString('decelSec', _decelSecCtl.text.trim());
+    await _prefs?.setString('gearRatio', gearText);
+    await _prefs?.setString('accelSec', accelText);
+    await _prefs?.setString('decelSec', decelText);
+    if (!_active) return;
 
     m.setGearRatio(gear);
 
@@ -727,11 +555,13 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
       writeCurrent: (g) => _writeCurPi(g.curP, g.curI),
       start: _setRpmProfile,
     );
-    _init();
+    unawaited(_init().catchError(_showError));
   }
 
   Future<void> _init() async {
+    final generation = _generation;
     _prefs = await SharedPreferences.getInstance();
+    if (!_isCurrent(generation)) return;
 
     _p1.text = _prefs?.getString('preset1') ?? _p1.text;
     _p2.text = _prefs?.getString('preset2') ?? _p2.text;
@@ -744,28 +574,32 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
     m.setGearRatio(gr);
     _profiles = PidProfiles(_prefs!);
     await _profiles!.load();
-    if (!mounted) return;
+    if (!_isCurrent(generation)) return;
     _showGainDraft();
 
     setState(() {});
 
     await _ensurePermissions();
+    if (!_isCurrent(generation)) return;
     if (!Platform.isIOS) {
       await FlutterBluePlus.turnOn();
     }
+    if (!_isCurrent(generation)) return;
 
     // UI tick: only place where setState is triggered
     m.addListener(() {
-      if (mounted) setState(() {});
+      if (_active) setState(() {});
     });
 
     _uiTimer?.cancel();
     _uiTimer = Timer.periodic(kUiTick, (_) {
+      if (!_active) return;
       m.flushUiIfDirty();
     });
 
     _metricTimer?.cancel();
     _metricTimer = Timer.periodic(kMetricTick, (_) {
+      if (!_active) return;
       m.computeMetricsIfDirty();
       m.flushUiIfDirty();
     });
@@ -773,11 +607,15 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
     // Auto scan
     _autoScanTimer?.cancel();
     _autoScanTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
-      if (!mounted) return;
+      if (!_active) return;
       if (_connected) return;
       if (_found) return;
       if (_scanning) return;
-      await _startScan(resetFound: false, timeoutSec: 4);
+      try {
+        await _startScan(resetFound: false, timeoutSec: 4);
+      } catch (error) {
+        _showError(error);
+      }
     });
 
     _cmdLoopTimer?.cancel();
@@ -797,7 +635,31 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
   }
 
   Future<void> _startScan({bool resetFound = true, int timeoutSec = 6}) async {
-    if (_scanning) return;
+    if (!_active || _scanning || _connecting || _connected) return;
+    final generation = _generation;
+    final scanGeneration = ++_scanGeneration;
+    final operation = _runScan(
+      generation,
+      scanGeneration,
+      resetFound: resetFound,
+      timeoutSec: timeoutSec,
+    );
+    _scanTask = operation;
+    try {
+      await operation;
+    } finally {
+      if (identical(_scanTask, operation)) _scanTask = null;
+    }
+  }
+
+  Future<void> _runScan(
+    int generation,
+    int scanGeneration, {
+    required bool resetFound,
+    required int timeoutSec,
+  }) async {
+    bool isCurrentScan() =>
+        _isCurrent(generation) && scanGeneration == _scanGeneration;
 
     if (resetFound) {
       _found = false;
@@ -807,8 +669,10 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
     }
     setState(() => _scanning = true);
 
-    _scanSub?.cancel();
+    await _scanSub?.cancel();
+    if (!isCurrentScan()) return;
     _scanSub = FlutterBluePlus.onScanResults.listen((results) async {
+      if (!isCurrentScan()) return;
       for (final r in results) {
         final name = r.advertisementData.advName.isNotEmpty
             ? r.advertisementData.advName
@@ -820,7 +684,7 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
           _lastSeen = DateTime.now();
           _device = r.device;
 
-          if (mounted) setState(() {});
+          if (_active) setState(() {});
           try {
             await FlutterBluePlus.stopScan();
           } catch (_) {}
@@ -834,28 +698,56 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
         withNames: [kDeviceName],
         timeout: Duration(seconds: timeoutSec),
       );
+      if (!isCurrentScan()) {
+        await FlutterBluePlus.stopScan();
+        return;
+      }
       await FlutterBluePlus.isScanning.where((v) => v == false).first;
     } finally {
-      _scanning = false;
-      if (mounted) setState(() {});
+      if (scanGeneration == _scanGeneration) {
+        _scanning = false;
+        if (_active) setState(() {});
+      }
     }
   }
 
   Future<void> _stopScan() async {
+    ++_scanGeneration;
+    final subscription = _scanSub;
+    _scanSub = null;
+    await subscription?.cancel();
     try {
       await FlutterBluePlus.stopScan();
     } catch (_) {}
     _scanning = false;
-    if (mounted) setState(() {});
+    if (_active) setState(() {});
   }
 
   Future<void> _connect() async {
-    if (_device == null) return;
-    await _stopScan();
+    final device = _device;
+    if (!_active || device == null || _connecting || _connected) return;
+    final generation = _generation;
+    setState(() => _connecting = true);
+    final operation = _connectDevice(device, generation);
+    _connectionTask = operation;
+    try {
+      await operation;
+    } finally {
+      if (identical(_connectionTask, operation)) _connectionTask = null;
+      _connecting = false;
+      if (_active) setState(() {});
+    }
+  }
 
-    _connSub?.cancel();
-    _connSub = _device!.connectionState.listen((state) async {
-      if (!mounted) return;
+  Future<void> _connectDevice(BluetoothDevice device, int generation) async {
+    _plotBounds = null;
+    await _stopScan();
+    if (!_isCurrent(generation)) return;
+
+    await _connSub?.cancel();
+    if (!_isCurrent(generation)) return;
+    _connSub = device.connectionState.listen((state) async {
+      if (!_isCurrent(generation)) return;
       setState(() {});
       if (state == BluetoothConnectionState.disconnected) {
         await _cleanupGatt();
@@ -863,14 +755,28 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
     });
 
     try {
-      await _device!.connect(license: License.free, autoConnect: false);
-      await _discover();
+      await device.connect(license: License.free, autoConnect: false);
+      if (!_isCurrent(generation)) {
+        await device.disconnect();
+        return;
+      }
+      await _discover(device, generation);
+      if (!_isCurrent(generation)) {
+        await device.disconnect();
+        return;
+      }
 
       // subscribe telemetry
       await _chTelem!.setNotifyValue(true);
-      _notifySub?.cancel();
+      if (!_isCurrent(generation)) {
+        await device.disconnect();
+        return;
+      }
+      await _notifySub?.cancel();
+      if (!_isCurrent(generation)) return;
       _notifySub = _chTelem!.onValueReceived.listen((data) {
         // IMPORTANT: no setState here
+        if (!_isCurrent(generation)) return;
         m.ingestTelemetry(Uint8List.fromList(data));
       });
 
@@ -878,39 +784,51 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
       await _autoReadPid();
     } catch (_) {
       await _cleanupGatt();
-      rethrow;
+      try {
+        await device.disconnect();
+      } catch (_) {}
+      if (_isCurrent(generation)) rethrow;
     }
 
-    if (mounted) setState(() {});
+    if (_isCurrent(generation)) setState(() {});
   }
 
   Future<void> _disconnect() async {
-    if (_device == null) return;
+    ++_generation;
+    final device = _device;
+    final subscription = _connSub;
+    _connSub = null;
+    await subscription?.cancel();
     try {
-      await _device!.disconnect();
+      await device?.disconnect();
     } catch (_) {}
     await _cleanupGatt();
-    if (mounted) setState(() {});
+    if (_active) setState(() {});
   }
 
   Future<void> _cleanupGatt() async {
+    _plotBounds = null;
     _rpmSequence.cancel();
     _profileStartTime = null;
     _zeroCommandTime = null;
     _currentCmdDispRpm = 0;
-    m.setCommandDispRpm(0);
-    m.setRequestedDispRpm(0);
-    _notifySub?.cancel();
+    if (_active) {
+      m.setCommandDispRpm(0);
+      m.setRequestedDispRpm(0);
+    }
+    final subscription = _notifySub;
     _notifySub = null;
 
     _chTarget = null;
     _chVelPid = null;
     _chCurPi = null;
     _chTelem = null;
+    await subscription?.cancel();
   }
 
-  Future<void> _discover() async {
-    final services = await _device!.discoverServices();
+  Future<void> _discover(BluetoothDevice device, int generation) async {
+    final services = await device.discoverServices();
+    if (!_isCurrent(generation)) return;
     BluetoothService? svc;
     for (final s in services) {
       if (s.uuid == kSvc) {
@@ -949,7 +867,7 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
       throw StateError('속도 PID 연결이 준비되지 않았습니다.');
     }
     await characteristic.write(_packF32List([p, i, d]), withoutResponse: false);
-    m.setVelPid(p, i, d);
+    if (_active) m.setVelPid(p, i, d);
   }
 
   Future<void> _writeCurPi(double p, double i) async {
@@ -958,7 +876,7 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
       throw StateError('전류 PI 연결이 준비되지 않았습니다.');
     }
     await characteristic.write(_packF32List([p, i]), withoutResponse: false);
-    m.setCurPi(p, i);
+    if (_active) m.setCurPi(p, i);
   }
 
   Future<(double, double, double)?> _readVelPid() async {
@@ -979,6 +897,7 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
 
   // ---------- UI actions ----------
   Future<void> _sendDisplayRpm(String text, {RpmPreset? preset}) async {
+    if (!_active) return;
     final target = double.tryParse(text.trim());
     if (target == null || !target.isFinite) return;
     if (target.abs() <= kStopEpsRpm) {
@@ -1008,6 +927,7 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
   }
 
   void _setRpmProfile(double target) {
+    if (!_active) return;
     final start = _currentCmdDispRpm;
     m.setRequestedDispRpm(target);
     _profileStartDispRpm = start;
@@ -1042,6 +962,7 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
     _cmdWriteBusy = true;
     try {
       await _writeTargetRad(_displayRpmToMotorRad(next));
+      if (!_active) return;
       _currentCmdDispRpm = next;
       m.setCommandDispRpm(next);
       if (next.abs() <= kStopEpsRpm) {
@@ -1061,12 +982,15 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
 
   Future<void> _autoReadPid() async {
     if (!_connected || _pidBusy) return;
+    final generation = _generation;
     _pidBusy = true;
     if (mounted) setState(() {});
 
     try {
       final vp = await _readVelPid();
+      if (!_isCurrent(generation)) return;
       final cp = await _readCurPi();
+      if (!_isCurrent(generation)) return;
       if (vp != null) m.setVelPid(vp.$1, vp.$2, vp.$3);
       if (cp != null) m.setCurPi(cp.$1, cp.$2);
       if (vp != null && cp != null && _profiles != null && mounted) {
@@ -1074,7 +998,7 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
         await _profiles!.fillMissingFromDevice(
           PidGains(vp.$1, vp.$2, vp.$3, cp.$1, cp.$2),
         );
-        if (mounted) _showGainDraft();
+        if (_isCurrent(generation)) _showGainDraft();
       }
     } catch (error) {
       _showError(error);
@@ -1109,24 +1033,59 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
   }
 
   Future<void> _savePresets() async {
-    await _prefs?.setString('preset1', _p1.text.trim());
-    await _prefs?.setString('preset2', _p2.text.trim());
+    final first = _p1.text.trim();
+    final second = _p2.text.trim();
+    await _prefs?.setString('preset1', first);
+    await _prefs?.setString('preset2', second);
+  }
+
+  void _cancelTimers() {
+    _autoScanTimer?.cancel();
+    _uiTimer?.cancel();
+    _metricTimer?.cancel();
+    _cmdLoopTimer?.cancel();
+    _rpmSequence.cancel();
+    _profileStartTime = null;
+  }
+
+  Future<void> _leave() async {
+    if (_closing) return;
+    setState(() => _closing = true);
+    ++_generation;
+    _cancelTimers();
+    await _stopScan();
+    await _disconnect();
+    // A native scan/connect already in progress must finish before another
+    // controller page starts using the shared Bluetooth adapter.
+    try {
+      await _scanTask;
+    } catch (_) {}
+    try {
+      await _connectionTask;
+    } catch (_) {}
+    await _disconnect();
+    if (!mounted) return;
+    setState(() => _allowPop = true);
+    await WidgetsBinding.instance.endOfFrame;
+    if (mounted) Navigator.of(context).pop();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    unawaited(_disconnect());
-    _autoScanTimer?.cancel();
-    _uiTimer?.cancel();
-    _metricTimer?.cancel();
+    _closing = true;
+    ++_generation;
+    _cancelTimers();
+
+    if (_scanning || _scanTask != null) unawaited(_stopScan());
+    final device = _device;
+    if (device != null && device.isConnected) {
+      unawaited(device.disconnect().catchError((Object _) {}));
+    }
 
     _scanSub?.cancel();
     _connSub?.cancel();
     _notifySub?.cancel();
-
-    _cmdLoopTimer?.cancel();
-    _rpmSequence.cancel();
 
     _gearRatioCtl.dispose();
     _accelSecCtl.dispose();
@@ -1162,92 +1121,118 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final pageTitle = _currentPageIndex == 0 ? "기본화면" : "설정화면";
-    return Scaffold(
-      appBar: AppBar(
-        title: Text("FOC Turntable BLE - $pageTitle"),
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(56),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-            child: SegmentedButton<int>(
-              segments: const [
-                ButtonSegment<int>(value: 0, label: Text("기본화면")),
-                ButtonSegment<int>(value: 1, label: Text("설정화면")),
-              ],
-              selected: {_currentPageIndex},
-              onSelectionChanged: (selection) {
-                setState(() {
-                  _currentPageIndex = selection.first;
-                });
-              },
+    return PopScope(
+      canPop: _allowPop,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) unawaited(_leave());
+      },
+      child: AbsorbPointer(
+        absorbing: _closing,
+        child: Scaffold(
+          appBar: AppBar(
+            leading: BackButton(onPressed: _leave),
+            title: Text("FOC Turntable BLE - $pageTitle"),
+            bottom: PreferredSize(
+              preferredSize: const Size.fromHeight(56),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                child: SegmentedButton<int>(
+                  segments: const [
+                    ButtonSegment<int>(value: 0, label: Text("기본화면")),
+                    ButtonSegment<int>(value: 1, label: Text("설정화면")),
+                  ],
+                  selected: {_currentPageIndex},
+                  onSelectionChanged: (selection) {
+                    setState(() {
+                      _currentPageIndex = selection.first;
+                    });
+                  },
+                ),
+              ),
             ),
-          ),
-        ),
-        actions: [
-          IconButton(
-            onPressed: _scanning
-                ? _stopScan
-                : () => _startScan(resetFound: true, timeoutSec: 6),
-            icon: Icon(_scanning ? Icons.stop : Icons.search),
-            tooltip: _scanning ? "스캔 중지" : "스캔",
-          ),
-        ],
-      ),
-
-      bottomNavigationBar: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-          child: Row(
-            children: [
-              Expanded(
-                child: SizedBox(
-                  height: 48,
-                  child: ElevatedButton(
-                    onPressed: (_connected && !_rpmSequence.busy && !_pidBusy)
-                        ? () =>
-                              _sendDisplayRpm(_p1.text, preset: RpmPreset.rpm33)
-                        : null,
-                    child: const Text("33.3 RPM"),
+            actions: [
+              if (_closing)
+                const Padding(
+                  padding: EdgeInsets.all(16),
+                  child: SizedBox.square(
+                    dimension: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
                   ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: SizedBox(
-                  height: 48,
-                  child: ElevatedButton(
-                    onPressed: (_connected && !_rpmSequence.busy && !_pidBusy)
-                        ? () =>
-                              _sendDisplayRpm(_p2.text, preset: RpmPreset.rpm45)
-                        : null,
-                    child: const Text("45 RPM"),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: SizedBox(
-                  height: 48,
-                  child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.red,
-                    ),
-                    onPressed: _connected ? () => _sendDisplayRpm("0") : null,
-                    child: const Text("정지"),
-                  ),
-                ),
+              IconButton(
+                onPressed: _scanning
+                    ? _stopScan
+                    : () => _startScan(resetFound: true, timeoutSec: 6),
+                icon: Icon(_scanning ? Icons.stop : Icons.search),
+                tooltip: _scanning ? "스캔 중지" : "스캔",
               ),
             ],
           ),
-        ),
-      ),
 
-      body: Padding(
-        padding: const EdgeInsets.all(14),
-        child: IndexedStack(
-          index: _currentPageIndex,
-          children: [_buildHomePage(), _buildSettingsPage()],
+          bottomNavigationBar: SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: SizedBox(
+                      height: 48,
+                      child: ElevatedButton(
+                        onPressed:
+                            (_connected && !_rpmSequence.busy && !_pidBusy)
+                            ? () => _sendDisplayRpm(
+                                _p1.text,
+                                preset: RpmPreset.rpm33,
+                              )
+                            : null,
+                        child: const Text("33.3 RPM"),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: SizedBox(
+                      height: 48,
+                      child: ElevatedButton(
+                        onPressed:
+                            (_connected && !_rpmSequence.busy && !_pidBusy)
+                            ? () => _sendDisplayRpm(
+                                _p2.text,
+                                preset: RpmPreset.rpm45,
+                              )
+                            : null,
+                        child: const Text("45 RPM"),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: SizedBox(
+                      height: 48,
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.red,
+                        ),
+                        onPressed: _connected
+                            ? () => _sendDisplayRpm("0")
+                            : null,
+                        child: const Text("정지"),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          body: Padding(
+            padding: const EdgeInsets.all(14),
+            child: IndexedStack(
+              index: _currentPageIndex,
+              children: [_buildHomePage(), _buildSettingsPage()],
+            ),
+          ),
         ),
       ),
     );
@@ -1293,7 +1278,7 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
                   ),
                 ),
                 ElevatedButton(
-                  onPressed: (_device != null && !_connected)
+                  onPressed: (_device != null && !_connected && !_connecting)
                       ? () async {
                           try {
                             await _connect();
@@ -1357,33 +1342,23 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
     );
   }
 
-  Widget _plotCard() {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text("Plot (RPM / weighted dev%)"),
-            const SizedBox(height: 10),
-            RepaintBoundary(
-              child: SizedBox(
-                height: 180,
-                width: double.infinity,
-                child: CustomPaint(
-                  painter: _PlotPainter(
-                    repaint: m.plotRepaint,
-                    rpm: m.plotRpm,
-                    dev: m.plotDevW,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget _plotCard() => TurntablePlotCard(
+    scaleLocked: _plotBounds != null,
+    onToggleScale: () => setState(() {
+      _plotBounds = _plotBounds == null
+          ? TurntablePlotBounds.fromSeries(
+              rpm: m.plotRpm,
+              deviation: m.plotDevW,
+            )
+          : null;
+    }),
+    plot: TurntablePlot(
+      repaint: m.plotRepaint,
+      rpm: () => m.plotRpm,
+      deviation: () => m.plotDevW,
+      bounds: _plotBounds,
+    ),
+  );
 
   Widget _pidCard() {
     return Card(
@@ -1628,129 +1603,4 @@ class _FocBlePageState extends State<FocBlePage> with WidgetsBindingObserver {
       ),
     );
   }
-}
-
-// ===============================
-// Plot painter (부분 repaint)
-// ===============================
-class _PlotPainter extends CustomPainter {
-  _PlotPainter({
-    required Listenable repaint,
-    required this.rpm,
-    required this.dev,
-  }) : super(repaint: repaint);
-
-  final List<_PlotPoint> rpm;
-  final List<_PlotPoint> dev;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final bg = Paint()..color = Colors.transparent;
-    canvas.drawRect(Offset.zero & size, bg);
-
-    final border = Paint()
-      ..color = const Color(0x22000000)
-      ..strokeWidth = 1;
-
-    canvas.drawRect(Offset.zero & size, border);
-
-    if (rpm.length < 2) {
-      _drawText(canvas, const Offset(8, 8), "no data");
-      return;
-    }
-
-    final t0 = rpm.first.t;
-    final t1 = rpm.last.t;
-    final dt = (t1 - t0).abs() < 1e-6 ? 1.0 : (t1 - t0);
-
-    double rMin = rpm.first.v, rMax = rpm.first.v;
-    for (final p in rpm) {
-      if (p.v < rMin) rMin = p.v;
-      if (p.v > rMax) rMax = p.v;
-    }
-    final rSpan = (rMax - rMin).abs() < 1e-9 ? 1.0 : (rMax - rMin);
-
-    double dMin = -0.1, dMax = 0.1;
-    if (dev.length >= 2) {
-      dMin = dev.first.v;
-      dMax = dev.first.v;
-      for (final p in dev) {
-        if (p.v < dMin) dMin = p.v;
-        if (p.v > dMax) dMax = p.v;
-      }
-      final s = (dMax - dMin).abs();
-      if (s < 1e-6) {
-        dMin -= 0.1;
-        dMax += 0.1;
-      }
-    }
-    final dSpan = (dMax - dMin).abs() < 1e-9 ? 1.0 : (dMax - dMin);
-
-    // grid
-    final grid = Paint()
-      ..color = const Color(0x11000000)
-      ..strokeWidth = 1;
-    for (int i = 1; i < 5; i++) {
-      final y = size.height * i / 5.0;
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
-    }
-
-    // rpm (blue)
-    final pR = Paint()
-      ..color = Colors.blue
-      ..strokeWidth = 2
-      ..style = PaintingStyle.stroke;
-
-    final pathR = Path();
-    for (int i = 0; i < rpm.length; i++) {
-      final x = (rpm[i].t - t0) / dt * size.width;
-      final y = size.height - ((rpm[i].v - rMin) / rSpan * size.height);
-      if (i == 0)
-        pathR.moveTo(x, y);
-      else
-        pathR.lineTo(x, y);
-    }
-    canvas.drawPath(pathR, pR);
-
-    // dev (orange)
-    if (dev.length >= 2) {
-      final pD = Paint()
-        ..color = Colors.orange
-        ..strokeWidth = 2
-        ..style = PaintingStyle.stroke;
-
-      final pathD = Path();
-      for (int i = 0; i < dev.length; i++) {
-        final x = (dev[i].t - t0) / dt * size.width;
-        final y = size.height - ((dev[i].v - dMin) / dSpan * size.height);
-        if (i == 0)
-          pathD.moveTo(x, y);
-        else
-          pathD.lineTo(x, y);
-      }
-      canvas.drawPath(pathD, pD);
-    }
-
-    _drawText(
-      canvas,
-      const Offset(8, 8),
-      "RPM(blue)  Dev%(w)(orange)\n"
-      "rpm:[${rMin.toStringAsFixed(3)}..${rMax.toStringAsFixed(3)}]  "
-      "dev:[${dMin.toStringAsFixed(3)}..${dMax.toStringAsFixed(3)}]",
-    );
-  }
-
-  void _drawText(Canvas canvas, Offset pos, String text) {
-    final tp = TextPainter(
-      text: TextSpan(
-        text: text,
-        style: const TextStyle(fontSize: 11, color: Colors.black54),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout(maxWidth: 600);
-    tp.paint(canvas, pos);
-  }
-
-  @override
-  bool shouldRepaint(covariant _PlotPainter oldDelegate) => false;
 }

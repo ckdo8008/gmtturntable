@@ -1,0 +1,25 @@
+{
+  "error_at": "2026-12-16T18:06:52.622+09:00",
+  "process": 17198,
+  "mtu_requested": 512,
+  "mtu_negotiated": 256,
+  "mtu_status": 0,
+  "service_discovery_status": 0,
+  "characteristic": "c0de1002-1d7a-4b2a-9d2f-000000000002",
+  "android_gatt_status": 14,
+  "failed_opcode": null,
+  "failed_request": null,
+  "root_cause": null,
+  "later_reconnected": true,
+  "later_cached_start": {
+    "opcode": "0x22",
+    "request_id": 4,
+    "kind": 2,
+    "status": 0,
+    "state": 7
+  },
+  "original_cached_failure_objects_recovered": 0,
+  "developer_issued_ble_commands": false,
+  "developer_installed_app_during_this_followup": false,
+  "source": "native Android log and read-only cached app diagnostics"
+}

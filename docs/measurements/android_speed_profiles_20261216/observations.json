@@ -1,0 +1,25 @@
+{
+  "date": "2026-12-16",
+  "timezone": "Asia/Seoul",
+  "changes": [
+    "manual preparation panel removed from product page",
+    "automatic non-driving prepare for play and explicit settings read",
+    "per-device app profiles for33.3RPM and45RPM",
+    "manual tuning2101/2102/2103/2104 exact raw values and units",
+    "common mode/inertia/acceleration/ratio preserved",
+    "verified controlled stop before changed profile",
+    "reciprocal RAM backup reuse",
+    "STOP and connection cancellation fences"
+  ],
+  "tests_passed": 643,
+  "new_tests": 60,
+  "modified_dart_files_analyzed": 14,
+  "analyzer_clean": true,
+  "build_exit_code": 0,
+  "apk": "build/ac_servo_speed_profiles.apk",
+  "apk_sha256": "5A8353FBE4647CF992F726D217E506908F0B92E80F7C052A78B6406BA995AE1C",
+  "installed": false,
+  "installation_blocker": "user confirmed motor currently playing",
+  "hardware_parameter_or_motion_tests": false,
+  "developer_device_commands_during_this_task": false
+}

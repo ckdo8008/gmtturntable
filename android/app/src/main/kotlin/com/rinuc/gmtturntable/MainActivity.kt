@@ -1,13 +1,38 @@
 package com.rinuc.gmtturntable
 
+import android.content.Intent
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.view.MotionEvent
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.rinuc.gmtturntable/ble_permissions",
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "androidSdkInt" -> result.success(Build.VERSION.SDK_INT)
+                "openLocationSettings" -> {
+                    try {
+                        startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                        result.success(true)
+                    } catch (error: android.content.ActivityNotFoundException) {
+                        result.error("SETTINGS_UNAVAILABLE", "위치 설정을 열 수 없습니다.", null)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
     private val idleHandler = Handler(Looper.getMainLooper())
     private var resumed = false
     private val idleScreen by lazy {
